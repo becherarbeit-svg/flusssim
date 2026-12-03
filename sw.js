@@ -1,6 +1,6 @@
 // Offline-Cache für FlussSim: erst Netz (für Updates), sonst gespeicherte Version
-const CACHE = 'flusssim-v1';
-const FILES = ['./', 'index.html', 'engine.js', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
+const CACHE = 'flusssim-v2';
+const FILES = ['./', 'index.html', 'engine.js', 'scenarios.js', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil(

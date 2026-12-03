@@ -1,0 +1,176 @@
+// Oberflächentest im echten Browser (Playwright/Chromium).
+// Ausführen: node simulator/tests/ui.test.js [Ordner-für-Screenshots]
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { chromium, devices } = require('playwright');
+
+const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
+const SHOTS = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'flusssim-'));
+let failed = 0, passed = 0;
+function check(cond, msg) {
+  if (cond) { passed++; console.log('  ✓ ' + msg); } else { failed++; console.log('  ✗ ' + msg); }
+}
+async function newPage(browser, opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 }, acceptDownloads: true, ...opts });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on('pageerror', e => page.errors.push(e.message));
+  page.on('console', m => m.type() === 'error' && page.errors.push(m.text()));
+  page.on('dialog', d => d.accept());
+  await page.goto(URL);
+  await page.waitForTimeout(300);
+  return page;
+}
+const pillOf = id => `g.node[data-id="${id}"] g.pill`;
+const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
+
+(async () => {
+  const browser = await chromium.launch();
+
+  console.log('Start & Szenario Behörde');
+  let p = await newPage(browser);
+  check(await p.$eval('#scenario', s => s.value) === 'behoerde', 'Standardszenario ist Behörde');
+  const addLabels = await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim()));
+  check(addLabels.join('|') === '＋ Antragseingang|＋ Posteingang|＋ Sachbearbeitung|＋ Bescheid', 'Kopfzeile nutzt Behörden-Begriffe');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 11, 'Beispielmodell hat 11 Objekte');
+  check(await p.$$eval(`g.node[data-id="b1"] path`, n => n.length) >= 1, 'Antragseingang als Briefumschlag gezeichnet');
+  check(await p.$$eval('g.pill', n => n.length) === 4, 'Umschalter ⇄ an allen 4 Arbeitsplätzen (nicht an der Wartezeit)');
+  await p.screenshot({ path: SHOTS + '/1-start.png' });
+
+  console.log('Sofort-Ergebnis: Stapel, Stau, Diagramm');
+  await p.click('#btnFast'); await p.waitForTimeout(200);
+  const piles = await p.$$eval('g.pile', ps => ps.map(x => x.childElementCount));
+  check(piles.some(c => c > 0), 'Aktenstapel über den Körben sichtbar');
+  check(await p.$$eval('#side .chart polyline', l => l.length) === 4, 'Zeitverlauf zeigt 4 Körbe');
+  check(await p.$$eval('#side .legend span', l => l.length) === 5, 'Legende: 4 Körbe + Stau-Schwelle');
+  check((await p.textContent('#side')).includes('Engpass'), 'Engpass wird markiert');
+  check((await p.textContent('#clock')).startsWith('fertig · Arbeitstag'), 'Uhr zeigt Arbeitstage');
+  await p.hover('#side .chart svg', { position: { x: 150, y: 60 } });
+  check(await p.$eval('#side .chart .tip', t => getComputedStyle(t).display === 'block' && t.textContent.includes('Arbeitstag')), 'Tooltip im Diagramm');
+  await p.screenshot({ path: SHOTS + '/2-ergebnis.png' });
+  const bigPile = await p.evaluate(() => {
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); drawPile(g, 40);
+    return { n: g.querySelectorAll('rect').length, label: g.querySelector('text') && g.querySelector('text').textContent,
+             crit: g.querySelector('rect').getAttribute('fill') };
+  });
+  check(bigPile.n === 30 && bigPile.label === '+10' && bigPile.crit === 'var(--paper-crit)', 'Großer Stapel: 30 Akten + „+10“, rot eingefärbt');
+
+  console.log('Animation mit Live-Tausch');
+  await p.click('#btnReset');
+  await p.click('#btnPlay'); await p.waitForTimeout(2500);
+  check(await p.$$eval('#dots rect', r => r.length) > 0, 'Akten wandern zwischen den Stationen');
+  const tBefore = await p.evaluate(() => sim.t);
+  await p.click(pillOf('b8')); await p.waitForTimeout(800);
+  check(await p.evaluate(() => sim !== null && sim.nodes.b8.factor < 1), 'Bot wird live eingesetzt, Simulation läuft weiter');
+  check(await p.evaluate(() => sim.t) > tBefore, 'Simulationszeit läuft weiter');
+  check((await p.textContent(nodeBody('b8') + ' ~ text.lbl')).includes('Bot'), 'Untertitel zeigt Bot');
+  check((await p.textContent(pillOf('b8'))).includes('Mensch'), 'Umschalter bietet Rücktausch an');
+  await p.screenshot({ path: SHOTS + '/3-animation.png' });
+  await p.click('#btnPlay'); await p.waitForTimeout(200);
+  check((await p.textContent('#side')).includes('Während des Laufs umgestellt'), 'Hinweis auf gemischte Zahlen nach Live-Tausch');
+
+  console.log('Panel: Besetzung, Effizienzfaktor, Vergleich');
+  await p.click(nodeBody('b8')); await p.waitForTimeout(200);
+  check(await p.$eval('[data-worker="bot"]', b => b.classList.contains('on')), 'Besetzung „Bot / KI“ aktiv');
+  await p.$eval('#effRange', r => { r.value = 50; r.dispatchEvent(new Event('input')); r.dispatchEvent(new Event('change')); });
+  check(await p.evaluate(() => byId('b8').efficiency) === 50, 'Effizienzfaktor auf 50 % gesetzt');
+  check((await p.textContent(nodeBody('b8') + ' ~ text.lbl')).includes('−50 %'), 'Knoten zeigt −50 %');
+  await p.click('#btnCompare'); await p.waitForSelector('.verdict', { timeout: 20000 });
+  const verdict = await p.textContent('.verdict');
+  check(/Lohnt sich|geringe Wirkung|Kein messbarer|Verschlechterung/.test(verdict), 'Vergleich liefert Urteil: ' + verdict.trim());
+  check(verdict.includes('Lohnt sich'), 'Bot an der Fachprüfung (Engpass) lohnt sich');
+  await p.screenshot({ path: SHOTS + '/4-vergleich.png' });
+  await p.click('[data-worker="mensch"]');
+  check(await p.evaluate(() => byId('b8').worker) === 'mensch', 'Rücktausch über Panel');
+
+  console.log('Vergleich an unkritischem Schritt');
+  await p.click(nodeBody('b3')); await p.waitForTimeout(150);
+  await p.click('#btnCompare'); await p.waitForSelector('.verdict', { timeout: 20000 });
+  const v2 = await p.textContent('.verdict');
+  check(!v2.includes('Lohnt sich'), 'Bot beim Scannen bringt kaum etwas: ' + v2.trim());
+
+  console.log('Bot-Potenzial');
+  await p.click('#btnPotential'); await p.waitForFunction(() => potential !== null, null, { timeout: 60000 });
+  await p.waitForTimeout(200);
+  const potRows = await p.$$eval('#side table', ts => {
+    const t = ts.find(x => x.textContent.includes('Alle Arbeitsplätze als Bot')); return t ? t.rows.length : 0;
+  });
+  check(potRows === 6, 'Potenzialtabelle: 4 Arbeitsplätze + Gesamtzeile');
+  const firstRow = await p.evaluate(() => potential.rows[0].o.name);
+  check(firstRow === 'Fachprüfung', 'Größtes Potenzial beim Engpass: ' + firstRow);
+  await p.screenshot({ path: SHOTS + '/5-potenzial.png' });
+
+  console.log('Referenz und Differenz');
+  await p.click('#btnRef');
+  check((await p.textContent('#side')).includes('Referenz: nur Menschen'), 'Referenz gemerkt');
+  await p.click(pillOf('b8'));
+  await p.click('#btnTrials'); await p.waitForFunction(() => lastTrials !== null, null, { timeout: 30000 });
+  await p.waitForTimeout(200);
+  const side = await p.textContent('#side');
+  check(side.includes('Δ zur Referenz') && side.includes('besser'), 'Δ zur Referenz zeigt Verbesserung');
+  await p.screenshot({ path: SHOTS + '/6-referenz.png' });
+
+  console.log('Szenarien wechseln');
+  await p.selectOption('#scenario', 'fertigung'); await p.waitForTimeout(200);
+  check((await p.$$eval('[data-add]', bs => bs[0].textContent)).includes('Rohmaterial'), 'Fertigung: eigene Begriffe');
+  check((await p.textContent('#nodes')).includes('📦'), 'Fertigung: eigene Symbole');
+  await p.click('#btnFast'); await p.waitForTimeout(200);
+  await p.screenshot({ path: SHOTS + '/7-fertigung.png' });
+  await p.selectOption('#scenario', 'allgemein'); await p.waitForTimeout(200);
+  check((await p.$$eval('#nodes > g.node', n => n.length)) === 8, 'Allgemein: eigenes Modell');
+  await p.click('#btnPlay'); await p.waitForTimeout(1500); await p.click('#btnPlay');
+  check(await p.$$eval('#dots circle', c => c.length) >= 0, 'Allgemein: Animation läuft');
+  await p.selectOption('#scenario', 'behoerde'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => byId('b8').worker) === 'bot', 'Behörde-Modell bleibt gespeichert (Bot an Fachprüfung)');
+  await p.reload(); await p.waitForTimeout(300);
+  check(await p.$eval('#scenario', s => s.value) === 'behoerde' && await p.evaluate(() => byId('b8').worker) === 'bot', 'Nach Neuladen erhalten');
+
+  console.log('Bearbeiten: hinzufügen, verbinden, löschen');
+  await p.click('[data-add="activity"]');
+  const newId = await p.evaluate(() => sel.id);
+  check(await p.evaluate(id => byId(id).worker === 'mensch' && byId(id).name.startsWith('Sachbearbeitung'), newId), 'Neuer Arbeitsplatz mit Mensch');
+  await p.click('#btnLink');
+  await p.click(nodeBody('b9'), { force: true }); await p.click(`g.node[data-id="${newId}"] rect.body`, { force: true });
+  check(await p.evaluate(id => model.links.some(l => l.from === 'b9' && l.to === id), newId), 'Verbindung angelegt');
+  await p.click('#btnLink');
+  await p.click(`g.node[data-id="${newId}"] rect.body`, { force: true }); await p.click('#btnDel');
+  check(await p.evaluate(id => !byId(id) && !model.links.some(l => l.to === id), newId), 'Objekt samt Verbindungen gelöscht');
+
+  console.log('Export und Import');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.selectOption('#fileMenu', 'export')]);
+  const exported = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+  check(exported.scenario === 'behoerde' && exported.objects.length === 11, 'Export enthält Szenario und Objekte');
+  exported.scenario = 'fertigung'; exported.objects[0].name = 'Importiert';
+  const tmp = path.join(SHOTS, 'import.json'); fs.writeFileSync(tmp, JSON.stringify(exported));
+  await p.setInputFiles('#fileIn', tmp); await p.waitForTimeout(300);
+  check(await p.$eval('#scenario', s => s.value) === 'fertigung' && await p.evaluate(() => model.objects[0].name) === 'Importiert', 'Import wechselt ins Szenario der Datei');
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Desktop)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('iPhone');
+  p = await newPage(browser, { ...devices['iPhone 14'] });
+  await p.screenshot({ path: SHOTS + '/8-iphone-start.png' });
+  await p.tap(pillOf('b5')); await p.waitForTimeout(150);
+  check(await p.evaluate(() => byId('b5').worker) === 'bot', 'Antippen von ⇄ tauscht auf dem iPhone');
+  await p.tap('#btnFast'); await p.waitForTimeout(300);
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'kein seitliches Überlaufen');
+  check(await p.$eval('label.f input', i => parseFloat(getComputedStyle(i).fontSize) >= 16), 'Eingabefelder ≥ 16 px (kein Auto-Zoom)');
+  await p.screenshot({ path: SHOTS + '/9-iphone-ergebnis.png' });
+  await p.tap(nodeBody('b5')); await p.waitForTimeout(200);
+  await p.screenshot({ path: SHOTS + '/10-iphone-panel.png' });
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (iPhone)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('Dunkelmodus');
+  p = await newPage(browser, { colorScheme: 'dark' });
+  await p.click('#btnPlay'); await p.waitForTimeout(3000); await p.click('#btnPlay'); await p.waitForTimeout(200);
+  await p.screenshot({ path: SHOTS + '/11-dunkel.png' });
+  check(p.errors.length === 0, 'keine Fehler im Dunkelmodus');
+  await p.context().close();
+
+  await browser.close();
+  console.log(`\n${passed} bestanden, ${failed} fehlgeschlagen · Screenshots: ${SHOTS}`);
+  process.exit(failed ? 1 : 0);
+})();

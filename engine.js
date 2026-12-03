@@ -45,6 +45,19 @@
     return `${p.label}(${vals.join('; ')})`;
   }
 
+  function hashSeed(seed, str) {
+    let h = (2166136261 ^ seed) >>> 0;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
+    return (h ^ (h >>> 15)) >>> 0 || 1;
+  }
+
+  // Bots verkürzen die Bearbeitungszeit um den Effizienzfaktor (in %)
+  function timeFactor(o) {
+    if (o.worker !== 'bot') return 1;
+    const eff = Math.min(100, Math.max(0, +(o.efficiency ?? 80)));
+    return 1 - eff / 100;
+  }
+
   // --- Ereignisliste (binärer Heap) ---
   class Heap {
     constructor() { this.a = []; }
@@ -76,7 +89,7 @@
     constructor(model, opts = {}) {
       this.duration = +opts.duration || 480;
       this.warmup = +opts.warmup || 0;
-      this.rnd = mulberry32((opts.seed >>> 0) || 1);
+      this.seed = (opts.seed >>> 0) || 1;
       this.onMove = opts.onMove || null;
       this.t = 0; this.seq = 0; this.events = new Heap();
       this.itemSeq = 0; this.collecting = this.warmup <= 0;
@@ -95,6 +108,19 @@
       for (const n of Object.values(this.nodes)) n.reset(0);
       for (const n of Object.values(this.nodes)) if (n.type === 'source') n.scheduleNext();
       if (this.warmup > 0) this.at(this.warmup, () => this.resetStats());
+      // Zeitreihe: Arbeitsvorrat je Warteschlange + Bestand im System
+      this.series = null;
+      if (opts.record) {
+        const qs = Object.values(this.nodes).filter(n => n.type === 'queue');
+        this.series = { t: [], wip: [], q: Object.fromEntries(qs.map(n => [n.id, []])) };
+        const step = Math.max(this.duration / 300, 1e-6);
+        const sampleFn = () => {
+          this.series.t.push(this.t); this.series.wip.push(this.wip);
+          for (const n of qs) this.series.q[n.id].push(n.items.length);
+          if (this.t + step <= this.duration + 1e-9) this.at(this.t + step, sampleFn);
+        };
+        this.at(0, sampleFn);
+      }
     }
 
     at(t, fn) { this.events.push({ t, s: this.seq++, fn }); }
@@ -131,7 +157,7 @@
       if (node.routing === 'prozent') {
         if (item.pick == null) {
           const total = outs.reduce((s, o) => s + o.w, 0);
-          let r = this.rnd() * (total || outs.length), idx = 0;
+          let r = node.rndRoute() * (total || outs.length), idx = 0;
           for (; idx < outs.length - 1; idx++) { r -= total ? outs[idx].w : 1; if (r < 0) break; }
           item.pick = outs[idx].to;
         }
@@ -155,13 +181,15 @@
       const sim = this;
       const base = {
         id: o.id, type: o.type, name: o.name, routing: o.routing || 'erste', rr: 0, last: 0,
+        // eigener Zufallsstrom je Objekt (Common Random Numbers für faire Vergleiche)
+        rnd: mulberry32(hashSeed(sim.seed, o.id)), rndRoute: mulberry32(hashSeed(sim.seed + 1013, o.id)),
         tick() { this.last = sim.t; }, reset() {}, retry() {}, canAccept() { return false; }, accept() {},
       };
 
       if (o.type === 'source') return Object.assign(base, {
         reset() { this.created = 0; this.lost = 0; },
         scheduleNext() {
-          const dt = sample(o.dist, sim.rnd);
+          const dt = sample(o.dist, this.rnd);
           sim.at(sim.t + dt, () => this.arrive());
         },
         arrive() {
@@ -206,6 +234,8 @@
 
       if (o.type === 'activity') return Object.assign(base, {
         servers: Math.max(1, Math.round(+o.servers || 1)), working: 0, blocked: [],
+        worker: o.worker === 'bot' ? 'bot' : 'mensch',
+        factor: timeFactor(o),
         tick() {
           const dt = sim.t - this.last;
           this.busyArea += this.working * dt; this.blockArea += this.blocked.length * dt; this.last = sim.t;
@@ -214,7 +244,7 @@
         canAccept() { return this.working + this.blocked.length < this.servers; },
         accept(item) {
           this.tick(); this.working++; this.started++;
-          const d = sample(o.dist, sim.rnd); item.actStart = sim.t;
+          const d = sample(o.dist, this.rnd) * this.factor; item.actStart = sim.t;
           sim.at(sim.t + d, () => this.finish(item));
         },
         finish(item) {
@@ -275,6 +305,15 @@
       res.overall['Ø Durchlaufzeit'] = cnt ? sum / cnt : 0;
       res.overall['Ø Bestand im System'] = this.wipArea / T;
       res.overall['Bestand am Ende'] = this.wip;
+      let best = null;
+      for (const id in res.objects) {
+        const r = res.objects[id];
+        if (r.type !== 'activity') continue;
+        const load = r['Auslastung %'] + r['Blockiert %'];
+        if (!best || load > best.load) best = { id, name: r.name, load };
+      }
+      res.bottleneck = best;
+      if (this.series) res.series = this.series;
       return res;
     }
   }
@@ -293,19 +332,21 @@
     return errs;
   }
 
+  const T_TAB = [0, 12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
+    2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
+
   // Mehrere Versuche mit unterschiedlichen Seeds + 95-%-Konfidenzintervall
   function trials(model, opts, n) {
     const runs = [];
     for (let i = 0; i < n; i++) runs.push(new Simulation(model, { ...opts, seed: (opts.seed || 1) + i * 7919 }).run());
-    const tTab = [0, 12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160,
-      2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
+    const tTab = T_TAB;
     const tv = n - 1 < tTab.length ? tTab[n - 1] : 1.96;
     const agg = vals => {
       const m = vals.reduce((s, v) => s + v, 0) / vals.length;
       const sd = vals.length > 1 ? Math.sqrt(vals.reduce((s, v) => s + (v - m) ** 2, 0) / (vals.length - 1)) : 0;
       return { mean: m, lo: m - tv * sd / Math.sqrt(vals.length), hi: m + tv * sd / Math.sqrt(vals.length) };
     };
-    const out = { n, objects: {}, overall: {} };
+    const out = { n, runs, objects: {}, overall: {} };
     for (const k of Object.keys(runs[0].overall)) out.overall[k] = agg(runs.map(r => r.overall[k]));
     for (const id of Object.keys(runs[0].objects)) {
       const o = runs[0].objects[id]; out.objects[id] = { name: o.name, type: o.type };
@@ -314,6 +355,15 @@
     return out;
   }
 
-  global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials };
+    // Gepaarter Vergleich zweier Varianten (gleiche Zufallszahlen je Versuch)
+  function pairedDiff(runsA, runsB, pick) {
+    const d = runsA.map((r, i) => pick(runsB[i]) - pick(r)), n = d.length;
+    const m = d.reduce((s, v) => s + v, 0) / n;
+    const sd = n > 1 ? Math.sqrt(d.reduce((s, v) => s + (v - m) ** 2, 0) / (n - 1)) : 0;
+    const tv = n - 1 < T_TAB.length ? T_TAB[n - 1] : 1.96, h = tv * sd / Math.sqrt(n);
+    return { mean: m, lo: m - h, hi: m + h, significant: n > 1 && (m - h > 0 || m + h < 0) };
+  }
+
+  global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials, pairedDiff, timeFactor };
   if (typeof module !== 'undefined') module.exports = global.SimEngine;
 })(typeof window !== 'undefined' ? window : globalThis);
