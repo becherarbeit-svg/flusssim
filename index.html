@@ -1,0 +1,1765 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="FlussSim">
+<meta name="theme-color" content="#2563eb">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>FlussSim – Prozesssimulation</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --text:#1f2328; --muted:#6b7280; --line:#d0d4da; --accent:#2563eb;
+          --src:#16a34a; --q:#d97706; --act:#2563eb; --bot:#0d9488; --ext:#64748b; --sink:#7c3aed; --clear:#db2777;
+          --busy:#22c55e; --blocked:#ef4444; --idle:#cbd5e1;
+          --good:#15803d; --link:#1d4ed8; --warn:#b45309; --crit:#dc2626;
+          --paper:#fffdf6; --paper-warn:#fde68a; --paper-crit:#fca5a5; --paper-edge:#a8a29e;
+          --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --panel:#1b1f24; --text:#e6e8eb; --muted:#9aa3ad; --line:#353b43; --idle:#475569;
+            --good:#4ade80; --link:#93c5fd; --clear:#f472b6; --warn:#fbbf24; --crit:#f87171;
+            --paper:#e7e5e4; --paper-warn:#fcd34d; --paper-crit:#f87171; --paper-edge:#57534e;
+            --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overscroll-behavior:none; -webkit-tap-highlight-color:transparent;
+               font-family:system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:var(--panel); border-bottom:1px solid var(--line);
+           padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 10px) 8px calc(env(safe-area-inset-left) + 10px); }
+  header h1 { font-size:16px; margin:0 4px 0 0; }
+  .grp { display:flex; gap:4px; align-items:center; padding-right:8px; border-right:1px solid var(--line); }
+  .grp:last-child { border:none; }
+  button, select, input { font:inherit; color:var(--text); }
+  button { background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:var(--accent); }
+  button.on, button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  select { background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:6px 8px; }
+  #scenario { font-weight:600; }
+  #clock { font-variant-numeric:tabular-nums; min-width:120px; color:var(--muted); }
+  main { flex:1; display:flex; min-height:0; }
+  #canvasWrap { flex:1; position:relative; min-width:0; }
+  svg#canvas { width:100%; height:100%; display:block; touch-action:none; user-select:none; -webkit-user-select:none;
+               background-image:radial-gradient(var(--line) 1px, transparent 1px); background-size:20px 20px; }
+  aside { width:370px; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; }
+  aside h2 { font-size:15px; margin:4px 0 10px; }
+  aside h3 { font-size:12px; margin:18px 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  label.f { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0; }
+  label.f input, label.f select { width:160px; padding:5px 6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+  label.f input[type=range] { padding:0; border:none; background:none; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { padding:4px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  aside a { color:var(--link); }
+  .muted { color:var(--muted); }
+  .small { font-size:12px; }
+  .err { color:var(--crit); }
+  .good { color:var(--good); } .warn { color:var(--warn); } .crit { color:var(--crit); }
+  .box { border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0; background:var(--bg); }
+  .verdict { font-weight:600; margin:0 0 6px; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; margin:6px 0 10px; }
+  .seg button { flex:1; border:none; border-radius:0; padding:8px 4px; background:var(--bg); }
+  .seg button + button { border-left:1px solid var(--line); }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
+  .hint { position:absolute; left:10px; bottom:10px; background:var(--panel); border:1px solid var(--line); border-radius:8px;
+          padding:6px 10px; color:var(--muted); font-size:12px; pointer-events:none; max-width:calc(100% - 20px); }
+  .node text { fill:var(--text); font-size:12px; pointer-events:none; }
+  .node .title { font-weight:600; }
+  .node .lbl, .lbl { fill:var(--muted); font-size:11px; }
+  .node.sel rect.body { stroke-dasharray:5 3; stroke-width:3; }
+  .link { stroke:var(--muted); stroke-width:2; fill:none; }
+  .link.sel { stroke:var(--accent); stroke-width:3; }
+  .link.err { stroke:var(--crit); stroke-dasharray:6 4; }
+  .errlbl { fill:var(--crit); font-size:11px; font-weight:600; }
+  .linkhit { stroke:transparent; stroke-width:16; fill:none; cursor:pointer; }
+  .pill { cursor:pointer; }
+  .pill rect { stroke-width:1.5; }
+  .pill text { font-size:11px; font-weight:600; fill:#fff; pointer-events:none; }
+  .bar { display:flex; height:10px; border-radius:4px; overflow:hidden; background:var(--idle); width:100%; margin-top:4px; }
+  .bar > div + div { border-left:2px solid var(--panel); }
+  /* Diagramm */
+  .chart { position:relative; }
+  .chart svg { display:block; width:100%; height:auto; touch-action:pan-y; }
+  .chart .grid { stroke:var(--line); stroke-width:1; }
+  .chart .axis { fill:var(--muted); font-size:10px; }
+  .chart .tip { position:absolute; pointer-events:none; background:var(--panel); border:1px solid var(--line); border-radius:8px;
+                padding:6px 8px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.12); white-space:nowrap; display:none; z-index:2; }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; margin-top:4px; }
+  .sw { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
+  #btnPanel { display:none; }
+  /* Darstellung & Texte */
+  details.look { border:1px solid var(--line); border-radius:10px; padding:6px 10px; margin:10px 0; }
+  details.look summary { cursor:pointer; font-weight:600; padding:2px 0; }
+  textarea { font:inherit; color:var(--text); width:100%; border:1px solid var(--line); border-radius:6px; background:var(--bg); padding:5px 6px; resize:vertical; margin-top:4px; }
+  .iconGrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(36px, 1fr)); gap:4px; margin:6px 0; }
+  .iconGrid button { padding:0; height:36px; display:flex; align-items:center; justify-content:center; font-size:18px; }
+  .iconGrid button.on, .swatches button.on { outline:2px solid var(--accent); outline-offset:2px; }
+  .swatches { display:flex; flex-wrap:wrap; gap:7px; margin:6px 0 10px; align-items:center; }
+  .swatches button { width:28px; height:28px; border-radius:50%; padding:0; border:2px solid var(--panel); box-shadow:0 0 0 1px var(--line);
+                     font-size:10px; font-weight:700; color:#fff; }
+  .swatches input[type=color] { width:40px; height:30px; padding:0; border:1px solid var(--line); border-radius:6px; background:none; }
+  .linklbl { fill:var(--text); font-size:11px; font-weight:600; paint-order:stroke; stroke:var(--bg); stroke-width:3px; stroke-linejoin:round; }
+  /* Varianten & Experiment */
+  .vlist .v { display:flex; gap:6px; align-items:center; border-bottom:1px solid var(--line); padding:7px 0; }
+  .vlist .v .nm { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .vlist .v button { padding:5px 8px; }
+  .prog { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin:8px 0 2px; }
+  .prog > div { height:100%; background:var(--accent); width:0; transition:width .15s; }
+  input.wide { flex:1; min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:var(--bg); }
+  tr.best td { background:color-mix(in srgb, var(--good) 10%, transparent); }
+  .tag { display:inline-block; font-size:11px; padding:1px 6px; border-radius:8px; background:var(--good); color:#fff; margin-left:4px; }
+  .tag.cost { background:var(--s2); }
+  .ver { margin-top:24px; text-align:center; }
+  @media (max-width: 760px) {
+    body { font-size:15px; }
+    header { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+    header::-webkit-scrollbar { display:none; }
+    header > * { flex-shrink:0; }
+    header h1 { display:none; }
+    button { padding:9px 12px; }
+    #btnPanel { display:inline-block; }
+    main { flex-direction:column; }
+    aside { width:auto; height:46%; border-left:none; border-top:1px solid var(--line);
+            padding-bottom:calc(env(safe-area-inset-bottom) + 12px); }
+    body.panelHidden aside { display:none; }
+    label.f input, label.f select, select, textarea, input.wide { font-size:16px; } /* verhindert Auto-Zoom in iOS */
+    .hint { bottom:auto; top:8px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>FlussSim</h1>
+  <div class="grp">
+    <select id="scenario" title="Szenario wählen"></select>
+  </div>
+  <div class="grp" id="addGrp"></div>
+  <div class="grp">
+    <button id="btnLink" title="Zwei Objekte nacheinander antippen, um sie zu verbinden">↗ Verbinden</button>
+    <button id="btnDel" title="Auswahl löschen (Entf)">🗑</button>
+    <button id="btnFit" title="Ganzes Modell einpassen">⤢</button>
+    <button id="btnPanel" title="Eigenschaften ein-/ausblenden">☰</button>
+  </div>
+  <div class="grp">
+    <button id="btnPlay" class="primary">▶ Start</button>
+    <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
+    <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
+    <span id="clock">bereit · v1.0</span>
+  </div>
+  <div class="grp">
+    <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
+    <button id="btnTrials" title="Mehrere Durchläufe mit verschiedenen Zufallszahlen">🎲 Versuche</button>
+    <button id="btnPotential" title="Für jeden Arbeitsplatz testen: Was bringt ein Bot?">🔍 Bot-Potenzial</button>
+    <button id="btnVariants" title="Varianten speichern und gemeinsam vergleichen (Szenario-Manager)">🗂 Varianten</button>
+    <button id="btnExp" title="Einen Parameter systematisch variieren und das Optimum finden">🧪 Experiment</button>
+  </div>
+  <div class="grp">
+    <select id="fileMenu">
+      <option value="">Datei …</option>
+      <option value="example">Beispiel des Szenarios laden</option>
+      <option value="new">Leeres Modell</option>
+      <option value="export">Exportieren (JSON)</option>
+      <option value="import">Importieren (JSON)</option>
+    </select>
+    <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <div id="canvasWrap">
+    <svg id="canvas">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/>
+        </marker>
+        <marker id="arrowErr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--crit)"/>
+        </marker>
+      </defs>
+      <g id="world"><g id="links"></g><g id="dots"></g><g id="nodes"></g></g>
+    </svg>
+    <div class="hint" id="hint"></div>
+  </div>
+  <aside id="side"></aside>
+</main>
+
+<script src="engine.js?v=1.0"></script>
+<script src="scenarios.js?v=1.0"></script>
+<script>
+'use strict';
+const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS } = SimEngine;
+const APP_VERSION = '1.0';
+const SC = SimScenarios, PROFILES = SC.PROFILES;
+const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
+const $ = s => document.querySelector(s);
+const svg = $('#canvas'), world = $('#world'), gLinks = $('#links'), gNodes = $('#nodes'), gDots = $('#dots');
+const NS = 'http://www.w3.org/2000/svg';
+const W = 160, H = 66;
+const TYPE_COLOR = { source: 'var(--src)', queue: 'var(--q)', activity: 'var(--act)', sink: 'var(--sink)' };
+const WORKER_COLOR = { mensch: 'var(--act)', bot: 'var(--bot)', extern: 'var(--ext)' };
+const ROUTING = { erste: 'Erster freier Nachfolger', reihum: 'Reihum', prozent: 'Prozentual' };
+const STORE = 'flusssim-modell', SC_STORE = 'flusssim-szenario';
+
+// ---------- Zustand ----------
+let scKey = localStorage.getItem(SC_STORE);
+if (!SC[scKey]) scKey = 'behoerde';
+let model, sel = null, linkMode = false, linkFrom = null;
+let view = { x: 0, y: 0, k: 1 };
+let sim = null, playing = false, lastFrame = 0;
+let lastResults = null, lastTrials = null, liveSwapped = false;
+let reference = null, compareResult = null, potential = null;
+let sideMode = null, lookOpen = false, varResult = null, expResult = null, busy = false;
+let exp = null;   // Einstellungen des Parameter-Experiments
+const moving = [];
+const sc = () => SC[scKey];
+// frei wählbare Begriffe (sonst die des Szenarios)
+const itemsW = () => (model && model.settings.itemsName) || sc().items;
+const typeName = t => (model && model.settings.names && model.settings.names[t]) || sc().names[t];
+
+// ---------- Speichern/Laden je Szenario ----------
+function storeKey(k = scKey) { return STORE + ':' + k; }
+function normalize(m) {
+  m.settings = { stauWarn: 5, stauCrit: 15, ...SC[scKey].example().settings, ...(m.settings || {}) };
+  m.settings.calendar = { ...CAL_DEFAULT, ...(m.settings.calendar || {}) };
+  if (m.settings.calendar.on) for (const o of m.objects) if (o.type === 'source' && !o.profile) o.profile = cloneProfile('gleich');
+  for (const o of m.objects) if (o.type === 'activity') {
+    if (!o.worker) o.worker = 'mensch';
+    if (o.efficiency == null) o.efficiency = 80;
+  }
+  SC.withCosts(m, SC[scKey].costs);
+  if (!Array.isArray(m.variants)) m.variants = [];
+  return m;
+}
+function cloneProfile(k) { return { hours: [...PROFILES[k].hours], days: [...PROFILES[k].days] }; }
+const calOn = () => !!(model.settings.calendar && model.settings.calendar.on);
+const calendar = () => new Calendar(model.settings.calendar);
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+function save() { localStorage.setItem(storeKey(), JSON.stringify(model)); }
+function load() {
+  // Übernahme eines Modells aus der Vorversion
+  const old = localStorage.getItem(STORE);
+  if (old && !localStorage.getItem(storeKey('allgemein'))) localStorage.setItem(storeKey('allgemein'), old);
+  if (old) localStorage.removeItem(STORE);
+  let m = null;
+  try { m = JSON.parse(localStorage.getItem(storeKey())); } catch { m = null; }
+  // Behörde: altes Beispiel ohne Uhrzeit/Wochentag sichern und durch das neue ersetzen
+  if (m && scKey === 'behoerde' && (m.version || 0) < 3) {
+    localStorage.setItem(storeKey() + ':alt', JSON.stringify(m)); m = null;
+    setTimeout(() => setHint('Neues Behörden-Beispiel mit Dienstzeiten, Aufkommensprofil und Clearing geladen', true), 50);
+  }
+  model = normalize(m && Array.isArray(m.objects) ? m : sc().example());
+}
+function switchScenario(k) {
+  stopSim(true); save();
+  scKey = k; localStorage.setItem(SC_STORE, k);
+  sel = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null;
+  load(); buildHeader(); render(); renderSide(); fitView(); setHint();
+}
+
+const byId = id => model.objects.find(o => o.id === id);
+const newId = () => 'n' + Math.random().toString(36).slice(2, 8);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const fmt = (v, d = 2) => typeof v !== 'number' ? v : Number.isInteger(v) ? v.toLocaleString('de-DE') :
+  v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const unitShort = () => ({ Minuten: 'min', Stunden: 'h', Sekunden: 's', Tage: 'd' })[model.settings.unit] || model.settings.unit;
+function fmtDur(v) {
+  let s = `${fmt(v, 1)} ${unitShort()}`;
+  if (calOn()) {
+    if (v >= 720) return `${fmt(v / 60, 1)} h ≈ ${fmt(v / DAY, 1)} Tage`;
+    return v >= 60 ? `${s} ≈ ${fmt(v / 60, 1)} h` : s;
+  }
+  const day = +model.settings.dayLength;
+  if (day > 0 && v >= day * 0.5) s += ` ≈ ${fmt(v / day, 1)} AT`;
+  else if (model.settings.unit === 'Minuten' && v >= 60) s += ` ≈ ${fmt(v / 60, 1)} h`;
+  return s;
+}
+function fmtClock(t) {
+  if (calOn()) {
+    const d = Math.floor(t / DAY), w = Math.floor(t / WEEK) + 1;
+    return `${WEEKDAYS[d % 7]} · Woche ${w} · ${hhmm(t - d * DAY)} ${calendar().onDuty(t) ? '☀️' : '🌙'}`;
+  }
+  const day = +model.settings.dayLength;
+  if (day > 0) {
+    const d = Math.floor(t / day) + 1, m = t - (d - 1) * day;
+    return `Arbeitstag ${d} · ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.floor(m % 60)).padStart(2, '0')} h`;
+  }
+  return `t = ${fmt(t, 1)} ${unitShort()}`;
+}
+const isTimeKey = k => /zeit/i.test(k);
+// Beschriftungen der Kennzahlen je Szenario
+const KEY_LABEL = {
+  behoerde: { 'Erzeugt': 'Eingegangen', 'Abgewiesen': 'Abgewiesen', 'Fertig': 'Bescheide', 'Durchsatz gesamt': 'Erledigte Anträge',
+              'Ø Bestand im System': 'Ø Anträge in Bearbeitung', 'Bestand am Ende': 'Offene Anträge am Ende',
+              'Anteil mit Clearing %': 'Anteil mit Clearing (%)', 'Kosten je Fall': 'Kosten je Bescheid', 'Klärfälle': 'Klärfälle (ans Clearing)', 'Ø Länge': 'Ø Vorrat (Akten)', 'Max. Länge': 'Max. Vorrat (Akten)', 'Aktuell': 'Akten jetzt' },
+};
+const KEY_COMMON = { 'Kosten gesamt': 'Kosten im Auswertungszeitraum', 'Kosten': 'Kosten (Auswertungszeitraum)' };
+const keyLabel = k => {
+  const l = (KEY_LABEL[scKey] || {})[k] || KEY_COMMON[k] || k;
+  return model && model.settings.itemsName ? l.replace(sc().items, model.settings.itemsName) : l;
+};
+
+// ---------- Kopfzeile ----------
+function buildHeader() {
+  $('#scenario').innerHTML = Object.entries(SC).map(([k, v]) =>
+    `<option value="${k}" ${k === scKey ? 'selected' : ''}>Szenario: ${v.label}</option>`).join('');
+  $('#addGrp').innerHTML = ['source', 'queue', 'activity', 'sink'].map(t =>
+    `<button data-add="${t}" title="${esc(typeName(t))} hinzufügen">＋ ${esc(typeName(t))}</button>`).join('');
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addObject(b.dataset.add));
+}
+$('#scenario').onchange = e => switchScenario(e.target.value);
+
+// ---------- Modell bearbeiten ----------
+function addObject(type) {
+  const r = svg.getBoundingClientRect();
+  const n = model.objects.filter(o => o.type === type).length + 1;
+  const o = { id: newId(), type, name: `${typeName(type)} ${n}`, routing: 'erste',
+    x: Math.round((((r.width / 2) - view.x) / view.k - W / 2 + (Math.random() * 60 - 30)) / 10) * 10,
+    y: Math.round((((r.height / 2) - view.y) / view.k - H / 2 + (Math.random() * 60 - 30)) / 10) * 10 };
+  if (type === 'source') o.dist = { type: 'exp', a: 10 };
+  if (type === 'activity') Object.assign(o, { servers: 1, dist: { type: 'dreieck', a: 5, b: 8, c: 12 }, worker: 'mensch', efficiency: 80 });
+  SC.withCosts({ objects: [o] }, sc().costs);
+  if (type === 'queue') o.capacity = 0;
+  model.objects.push(o); sel = { kind: 'node', id: o.id };
+  changed();
+}
+function deleteSelection() {
+  if (!sel) return;
+  if (sel.kind === 'node') {
+    model.objects = model.objects.filter(o => o.id !== sel.id);
+    model.links = model.links.filter(l => l.from !== sel.id && l.to !== sel.id);
+  } else model.links.splice(sel.idx, 1);
+  sel = null; changed();
+}
+function changed() { stopSim(true); compareResult = null; potential = null; varResult = null; expResult = null; save(); render(); renderSide(); }
+// reine Darstellungsänderung: Simulation läuft weiter
+function cosmetic() { save(); render(); renderSide(); }
+function duplicate(o) {
+  const c = clone(o); c.id = newId(); c.x = o.x + 30; c.y = o.y + 30; c.name = o.name + ' (Kopie)';
+  model.objects.push(c); sel = { kind: 'node', id: c.id }; changed();
+}
+
+// Mensch ↔ Bot umstellen – läuft eine Animation, wird live umgestellt
+function setWorker(o, worker) {
+  if (o.worker === worker) return;
+  o.worker = worker;
+  if (worker === 'extern' && o.servers < 10) o.servers = 100;
+  compareResult = null; potential = null; save();
+  if (sim && sim.nodes[o.id] && worker !== 'extern') {
+    sim.nodes[o.id].factor = timeFactor(o); sim.nodes[o.id].worker = worker; liveSwapped = true;
+    setHint(`${o.name}: jetzt ${sc().worker[worker]} – die Simulation läuft weiter`);
+    render(); renderSide();
+  } else { stopSim(true); render(); renderSide(); }
+}
+function setEfficiency(o, eff) {
+  o.efficiency = Math.max(0, Math.min(100, Math.round(eff)));
+  compareResult = null; potential = null; save();
+  if (sim && sim.nodes[o.id]) { sim.nodes[o.id].factor = timeFactor(o); liveSwapped = true; }
+  render();
+}
+
+// ---------- Zeichnen ----------
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e); return e;
+}
+function applyView() { world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`); }
+function fitText(t, max) {
+  if (t.getComputedTextLength() <= max) return;
+  let s = t.textContent;
+  while (s.length > 1 && t.getComputedTextLength() > max) { s = s.slice(0, -1); t.textContent = s + '…'; }
+}
+
+// Symbole: Behörde als Vektorgrafik, sonst Emoji
+const ICONS = {
+  envelope: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2.5 6.5 L12 13 L21.5 6.5"/>',
+  tray: '<path d="M2 14 L6 5 H18 L22 14 V20 H2 Z"/><path d="M2 14 H8 L9.5 16.5 H14.5 L16 14 H22"/>',
+  person: '<circle cx="12" cy="7" r="4"/><path d="M4 21 C4 14.5 20 14.5 20 21"/><path d="M1 21.5 H23"/>',
+  robot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8 V4"/><circle cx="12" cy="3" r="1.4"/>' +
+         '<circle cx="9" cy="13.5" r="1.5" fill="currentColor"/><circle cx="15" cy="13.5" r="1.5" fill="currentColor"/><path d="M9 17 H15"/>' +
+         '<path d="M2 12 V16 M22 12 V16"/>',
+  hourglass: '<path d="M6 3 H18 M6 21 H18"/><path d="M7.5 3 C7.5 9 12 10 12 12 C12 14 7.5 15 7.5 21 M16.5 3 C16.5 9 12 10 12 12 C12 14 16.5 15 16.5 21"/>',
+  clearing: '<circle cx="10" cy="10" r="6.5"/><path d="M15 15 L21.5 21.5"/><path d="M10 7 V10.5 M10 13 V13.2"/>',
+  decision: '<path d="M5 2 H15 L19 6 V22 H5 Z"/><path d="M8 9 H16 M8 12 H16 M8 15 H12"/><circle cx="16" cy="18" r="3.2" fill="var(--crit)" stroke="var(--crit)"/>',
+  group: '<circle cx="9" cy="8" r="3.2"/><circle cx="17" cy="9" r="2.6"/><path d="M3 20 C3 14.5 15 14.5 15 20"/><path d="M15 15.5 C18.5 14.5 22 16 22 20"/>',
+  document: '<path d="M6 2 H14 L19 7 V22 H6 Z"/><path d="M14 2 V7 H19"/><path d="M9 12 H16 M9 15.5 H16 M9 19 H13"/>',
+  folder: '<path d="M2 6 H9 L11 8.5 H22 V20 H2 Z"/>',
+  phone: '<path d="M5 3 H9 L11 8 L8.5 9.5 C9.5 12 12 14.5 14.5 15.5 L16 13 L21 15 V19 C21 20 20 21 19 21 C10.5 20.5 3.5 13.5 3 5 C3 4 4 3 5 3 Z"/>',
+  monitor: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21 H16 M12 17 V21"/>',
+  server: '<rect x="3" y="3" width="18" height="7" rx="1.5"/><rect x="3" y="14" width="18" height="7" rx="1.5"/><path d="M7 6.5 H7.2 M7 17.5 H7.2"/>',
+  brain: '<path d="M12 4 C9 2 5 4 5.5 7.5 C3 8.5 3 12 5 13 C4 16 7 18.5 9.5 17.5 C10 20 12 20 12 20 V4 Z"/><path d="M12 4 C15 2 19 4 18.5 7.5 C21 8.5 21 12 19 13 C20 16 17 18.5 14.5 17.5 C14 20 12 20 12 20"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2 V5 M12 19 V22 M2 12 H5 M19 12 H22 M4.9 4.9 L7 7 M17 17 L19.1 19.1 M4.9 19.1 L7 17 M17 7 L19.1 4.9"/>',
+  check: '<circle cx="12" cy="12" r="9.5"/><path d="M7.5 12.5 L10.5 15.5 L16.5 9"/>',
+  cross: '<circle cx="12" cy="12" r="9.5"/><path d="M8.5 8.5 L15.5 15.5 M15.5 8.5 L8.5 15.5"/>',
+  clock: '<circle cx="12" cy="12" r="9.5"/><path d="M12 6.5 V12 L16 14.5"/>',
+  euro: '<circle cx="12" cy="12" r="9.5"/><path d="M15.5 8 C12 6 8.5 8 8.5 12 C8.5 16 12 18 15.5 16 M6.5 10.5 H13 M6.5 13.5 H12"/>',
+  stamp: '<path d="M9 3 H15 V9 C15 11 17 11 17 13 H7 C7 11 9 11 9 9 Z"/><path d="M4 13 H20 V17 H4 Z M6 21 H18"/>',
+  scale: '<path d="M12 3 V21 M7 21 H17 M4 7 H20"/><path d="M4 7 L1.5 13 H6.5 Z M20 7 L17.5 13 H22.5 Z"/>',
+  building: '<path d="M3 21 H21 M5 21 V10 M19 21 V10 M9 21 V10 M15 21 V10 M3 10 H21 L12 3 Z"/>',
+  truck: '<path d="M2 6 H14 V17 H2 Z M14 10 H18.5 L22 13.5 V17 H14"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/>',
+  box: '<path d="M3 7.5 L12 3 L21 7.5 V16.5 L12 21 L3 16.5 Z"/><path d="M3 7.5 L12 12 L21 7.5 M12 12 V21"/>',
+  warning: '<path d="M12 3 L22 20.5 H2 Z"/><path d="M12 9.5 V14 M12 17 V17.2"/>',
+  star: '<path d="M12 2.5 L14.9 8.6 L21.5 9.4 L16.6 14 L17.9 20.6 L12 17.3 L6.1 20.6 L7.4 14 L2.5 9.4 L9.1 8.6 Z"/>',
+};
+const ICON_NAMES = { envelope: 'Brief / Eingang', tray: 'Ablage / Korb', person: 'Person', robot: 'Roboter / Bot', hourglass: 'Sanduhr',
+  clearing: 'Lupe / Prüfung', decision: 'Bescheid', group: 'Team', document: 'Dokument', folder: 'Ordner', phone: 'Telefon',
+  monitor: 'Bildschirm / Portal', server: 'Server / IT', brain: 'KI', gear: 'Zahnrad / Automatik', check: 'Freigabe', cross: 'Ablehnung',
+  clock: 'Uhr / Frist', euro: 'Geld / Gebühr', stamp: 'Stempel', scale: 'Recht / Abwägung', building: 'Behörde / Gebäude',
+  truck: 'Transport', box: 'Paket / Material', warning: 'Warnung', star: 'Wichtig' };
+const EMOJIS = ['📨', '📥', '🗂️', '📄', '📝', '✅', '❌', '👤', '👥', '🤖', '🧠', '⏳', '📞', '💻', '🏛️', '⚖️', '💶', '📦', '🚚', '🏭', '🔧', '🏥', '🚑', '🎓', '⭐', '🔒'];
+const SWATCHES = ['#2563eb', '#0891b2', '#0d9488', '#16a34a', '#65a30d', '#ca8a04', '#d97706', '#ea580c', '#dc2626', '#db2777', '#9333ea', '#7c3aed', '#64748b', '#1f2937'];
+const iconSvg = (k, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[k]}</svg>`;
+const EMOJI = {
+  allgemein: { source: '⇥', queue: '☰', mensch: '👤', bot: '🤖', extern: '⏳', clearing: '🔎', sink: '⇤' },
+  fertigung: { source: '📦', queue: '🗄️', mensch: '👷', bot: '🦾', extern: '⏳', clearing: '🔎', sink: '🚚' },
+};
+function iconKey(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'clearing' : o.worker || 'mensch') : o.type; }
+const AUTO_VEC = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'robot', extern: 'hourglass', clearing: 'clearing', sink: 'decision' };
+function drawIcon(g, o, color) {
+  const k = iconKey(o);
+  // eigenes Symbol: Vektorgrafik aus dem Katalog oder beliebiges Emoji/Zeichen
+  const name = o.icon ? (ICONS[o.icon] ? o.icon : null) : scKey === 'behoerde' ? AUTO_VEC[k] : null;
+  if (name) {
+    const ig = el('g', { transform: 'translate(12,8)', fill: 'none', stroke: color, 'stroke-width': 1.8,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, g);
+    ig.innerHTML = ICONS[name];
+  } else {
+    const t = el('text', { x: 24, y: 26, 'text-anchor': 'middle', style: 'font-size:18px' }, g);
+    t.textContent = o.icon || (EMOJI[scKey] || EMOJI.allgemein)[k];
+  }
+}
+function nodeColor(o) { return o.color || autoColor(o); }
+function autoColor(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'var(--clear)' : WORKER_COLOR[o.worker || 'mensch']) : TYPE_COLOR[o.type]; }
+
+function subtitle(o) { return o.note ? o.note : autoSubtitle(o); }
+function autoSubtitle(o) {
+  if (o.type === 'source' && calOn() && o.profile) return `≈ ${fmt(Math.round(weeklyVolume(o)), 0)} pro Woche`;
+  if (o.type === 'source') return o.dist.type === 'exp' ? `Ø alle ${fmt(+o.dist.a, 1)} ${unitShort()}` : 'alle ' + describeDist(o.dist);
+  if (o.type === 'queue') return 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞');
+  if (o.type === 'sink') return scKey === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
+  if (o.worker === 'bot') return +o.errorRate > 0 && errTarget(o)
+    ? `Bot −${o.efficiency}% · ⚠${o.errorRate}%`
+    : `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
+  if (o.worker === 'extern') return `${sc().worker.extern} · ${describeDist(o.dist)}`;
+  if (o.clearing) return `Klärfälle · ${o.servers}× · ↩ zurück`;
+  return `${o.servers} ${o.servers > 1 ? 'Plätze' : 'Platz'} · ${describeDist(o.dist)}`;
+}
+
+function edgePoint(o, tx, ty) {
+  const cx = o.x + W / 2, cy = o.y + H / 2, dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const s = Math.min(Math.abs((W / 2 + 4) / (dx || 1e-9)), Math.abs((H / 2 + 4) / (dy || 1e-9)));
+  return [cx + dx * s, cy + dy * s];
+}
+function linkGeom(l) {
+  const a = byId(l.from), b = byId(l.to);
+  const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
+  return { x1, y1, x2, y2 };
+}
+
+function render() {
+  gLinks.innerHTML = ''; gNodes.innerHTML = '';
+  model.links.forEach((l, i) => {
+    if (!byId(l.from) || !byId(l.to)) return;
+    const from = byId(l.from);
+    if (l.error && !(from.worker === 'bot' && +from.errorRate > 0)) return;   // Fehlerpfeil nur, wenn ein Bot Fehler macht
+    const g = linkGeom(l), d = `M${g.x1},${g.y1} L${g.x2},${g.y2}`;
+    const isSel = sel && sel.kind === 'link' && sel.idx === i;
+    el('path', { d, class: 'link' + (l.error ? ' err' : '') + (isSel ? ' sel' : ''), 'marker-end': l.error ? 'url(#arrowErr)' : 'url(#arrow)' }, gLinks);
+    if (l.error) {
+      const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.5 + 6, y: g.y1 + (g.y2 - g.y1) * 0.5 + 4, class: 'errlbl' }, gLinks);
+      t.textContent = `⚠ ${from.errorRate} % Fehler`;
+    }
+    const hit = el('path', { d, class: 'linkhit' }, gLinks);
+    hit.addEventListener('pointerdown', e => { e.stopPropagation(); sel = { kind: 'link', idx: i }; render(); renderSide(); });
+    const pct = !l.error && from.routing === 'prozent' ? (+l.weight || 0) + ' %' : '';
+    if (pct || l.label) {
+      const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.45 + 5, y: g.y1 + (g.y2 - g.y1) * 0.45 - 5, class: l.label ? 'linklbl' : 'lbl' }, gLinks);
+      t.textContent = [pct, l.label].filter(Boolean).join(' · ');
+    }
+  });
+  for (const o of model.objects) {
+    const color = nodeColor(o);
+    const isSel = (sel && sel.kind === 'node' && sel.id === o.id) || linkFrom === o.id;
+    const g = el('g', { class: 'node' + (isSel ? ' sel' : ''), transform: `translate(${o.x},${o.y})`, 'data-id': o.id, style: 'cursor:grab' }, gNodes);
+    el('title', {}, g).textContent = o.desc ? `${o.name}\n${o.desc}` : o.name;
+    el('g', { class: 'pile' }, g);
+    el('rect', { class: 'body', width: W, height: H, rx: o.type === 'queue' ? 5 : 12, fill: 'var(--panel)', stroke: color, 'stroke-width': 2 }, g);
+    if (o.color) el('rect', { class: 'tint', width: W, height: H, rx: o.type === 'queue' ? 5 : 12, fill: o.color, opacity: 0.1, 'pointer-events': 'none' }, g);
+    if (o.worker === 'bot') el('rect', { x: 3, y: 3, width: W - 6, height: H - 6, rx: 9, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '3 3' }, g);
+    el('rect', { x: 0, y: 0, width: 6, height: H, rx: 3, fill: color }, g);
+    drawIcon(g, o, color);
+    const t1 = el('text', { x: 42, y: 20, class: 'title' }, g); t1.textContent = o.name; fitText(t1, W - 48);
+    const t2 = el('text', { x: 42, y: 36, class: 'lbl' }, g); t2.textContent = subtitle(o); fitText(t2, W - 48);
+    el('g', { class: 'live', transform: 'translate(12,46)' }, g);
+    if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) drawSwapPill(g, o);
+    g.addEventListener('pointerdown', e => nodeDown(e, o));
+  }
+  renderLive();
+}
+
+// Umschalter Mensch ⇄ Bot direkt am Arbeitsplatz
+function drawSwapPill(g, o) {
+  const toBot = o.worker !== 'bot', label = toBot ? '⇄ ' + (scKey === 'behoerde' ? 'Bot' : sc().worker.bot) : '⇄ Mensch';
+  const p = el('g', { class: 'pill', transform: `translate(${W - 74},-13)` }, g);
+  el('rect', { width: 72, height: 22, rx: 11, fill: toBot ? 'var(--bot)' : 'var(--act)', stroke: 'var(--panel)' }, p);
+  const t = el('text', { x: 36, y: 15, 'text-anchor': 'middle' }, p); t.textContent = label;
+  el('title', {}, p).textContent = toBot ? 'Durch Bot ersetzen' : 'Wieder mit Mensch besetzen';
+  p.addEventListener('pointerdown', e => { e.stopPropagation(); if (linkMode) return; sel = { kind: 'node', id: o.id }; setWorker(o, toBot ? 'bot' : 'mensch'); });
+}
+
+// Stau-Stufe einer Warteschlange
+function stauLevel(n) {
+  const s = model.settings;
+  return n >= (+s.stauCrit || 15) ? 'crit' : n >= (+s.stauWarn || 5) ? 'warn' : 'ok';
+}
+
+// Arbeitsstapel über der Warteschlange
+function drawPile(pg, count) {
+  pg.innerHTML = '';
+  if (!count) return;
+  const lvl = stauLevel(count), maxL = 30, shown = Math.min(count, maxL);
+  const fill = { ok: 'var(--paper)', warn: 'var(--paper-warn)', crit: 'var(--paper-crit)' }[lvl];
+  if (scKey === 'fertigung') {
+    for (let i = 0; i < shown; i++) {
+      const row = Math.floor(i / 4), col = i % 4;
+      el('rect', { x: W / 2 - 36 + col * 18 + (row % 2) * 4, y: -12 - row * 11, width: 16, height: 10, rx: 1.5, fill, stroke: 'var(--paper-edge)' }, pg);
+    }
+  } else if (scKey === 'behoerde') {
+    for (let i = 0; i < shown; i++) {
+      const jitter = [0, 3, -2, 1, -3, 2][i % 6];
+      el('rect', { x: W / 2 - 32 + jitter, y: -6 - i * 4, width: 64, height: 5, rx: 1, fill, stroke: 'var(--paper-edge)', 'stroke-width': 0.8 }, pg);
+    }
+  } else {
+    for (let i = 0; i < shown; i++) {
+      const row = Math.floor(i / 6), col = i % 6;
+      el('circle', { cx: W / 2 - 25 + col * 10, cy: -7 - row * 9, r: 4, fill, stroke: 'var(--paper-edge)' }, pg);
+    }
+  }
+  if (count > maxL) {
+    const top = scKey === 'behoerde' ? -6 - shown * 4 : scKey === 'fertigung' ? -12 - Math.ceil(shown / 4) * 11 : -7 - Math.ceil(shown / 6) * 9;
+    const t = el('text', { x: W / 2, y: top - 4, 'text-anchor': 'middle', class: 'title' }, pg); t.textContent = `+${count - maxL}`;
+  }
+}
+
+// Live-Anzeige während der Simulation
+function renderLive() {
+  for (const g of gNodes.children) {
+    const live = g.querySelector('.live'); live.innerHTML = '';
+    const pile = g.querySelector('.pile'), body = g.querySelector('rect.body');
+    const o = byId(g.dataset.id);
+    body.setAttribute('stroke', nodeColor(o)); body.setAttribute('stroke-width', 2);
+    g.style.opacity = 1;
+    if (!sim) { pile.innerHTML = ''; continue; }
+    const n = sim.nodes[g.dataset.id]; if (!n) continue;
+    const txt = (s, cls = 'lbl') => { const t = el('text', { x: 0, y: 12, class: cls }, live); t.textContent = s; return t; };
+    if (n.type === 'queue') {
+      const len = n.items.length, lvl = stauLevel(len);
+      drawPile(pile, len);
+      const word = scKey === 'behoerde' ? (len === 1 ? 'Akte' : 'Akten') : itemsW();
+      const t = txt(`${lvl === 'crit' ? '⛔ Stau · ' : lvl === 'warn' ? '⚠ ' : ''}${len} ${word}`, 'title');
+      if (lvl !== 'ok') {
+        t.setAttribute('style', `fill:var(--${lvl})`);
+        body.setAttribute('stroke', `var(--${lvl})`); body.setAttribute('stroke-width', lvl === 'crit' ? 4 : 3);
+      }
+    } else if (n.type === 'activity') {
+      const off = !n.onDuty();
+      g.style.opacity = off ? 0.55 : 1;
+      if (off) {
+        txt(n.working ? `🌙 ${n.working} ${n.working > 1 ? 'Fälle ruhen' : 'Fall ruht'}` : '🌙 Dienstschluss');
+        const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live); t.textContent = `✓ ${n.done}`;
+        continue;
+      }
+      if (n.servers > 8) { txt(`${n.working} laufend · ✓ ${n.done}`); continue; }
+      const k = n.servers;
+      for (let i = 0; i < k; i++) {
+        const fill = i < n.working ? 'var(--busy)' : i < n.working + n.blocked.length ? 'var(--blocked)' : 'var(--idle)';
+        el('rect', { x: i * 11, y: 2, width: 9, height: 10, rx: 2, fill }, live);
+      }
+      const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live);
+      t.textContent = `✓ ${n.done}`;
+    } else if (n.type === 'source') txt(`${n.created} ${scKey === 'behoerde' ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
+    else if (n.type === 'sink') txt(`${n.count} ${scKey === 'behoerde' ? 'Bescheide' : 'fertig'}`);
+  }
+}
+
+function renderDots(now) {
+  gDots.innerHTML = '';
+  for (let i = moving.length - 1; i >= 0; i--) {
+    const m = moving[i], p = (now - m.start) / 400;
+    if (p >= 1) { moving.splice(i, 1); continue; }
+    const a = byId(m.from), b = byId(m.to); if (!a || !b) continue;
+    const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
+    const x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p;
+    if (scKey === 'behoerde') {
+      el('rect', { x: x - 5, y: y - 6.5, width: 10, height: 13, rx: 1, fill: 'var(--paper)', stroke: 'var(--muted)', 'stroke-width': 1 }, gDots);
+      el('path', { d: `M${x - 3},${y - 3} h6 M${x - 3},${y} h6 M${x - 3},${y + 3} h4`, stroke: 'var(--muted)', 'stroke-width': 0.8 }, gDots);
+    } else if (scKey === 'fertigung') {
+      el('rect', { x: x - 6, y: y - 5, width: 12, height: 10, rx: 1.5, fill: 'var(--paper-warn)', stroke: 'var(--paper-edge)' }, gDots);
+    } else el('circle', { cx: x, cy: y, r: 5, fill: nodeColor(a), stroke: 'var(--panel)', 'stroke-width': 1.5 }, gDots);
+  }
+}
+
+// ---------- Interaktion: Verschieben, Schwenken, Zoomen ----------
+let drag = null;
+function toWorld(e) { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.k, (e.clientY - r.top - view.y) / view.k]; }
+const pts = new Map();
+svg.addEventListener('pointerdown', e => {
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2) {
+    if (drag && drag.moved) save();
+    const [a, b] = [...pts.values()], r = svg.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    drag = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, k0: view.k, wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k };
+  }
+}, true);
+function pointerEnd(e) {
+  pts.delete(e.pointerId);
+  if (drag && drag.type === 'pinch') { if (pts.size < 2) drag = null; return; }
+  if (drag && drag.moved) save();
+  drag = null;
+}
+function nodeDown(e, o) {
+  e.stopPropagation();
+  if (pts.size > 1) return;
+  if (linkMode) {
+    if (!linkFrom) { linkFrom = o.id; setHint('Jetzt das Ziel antippen'); }
+    else if (linkFrom !== o.id) {
+      if (o.type === 'source') setHint(`${sc().names.source} kann kein Ziel sein.`);
+      else if (byId(linkFrom).type === 'sink') setHint(`${sc().names.sink} hat keine Nachfolger.`);
+      else if (!model.links.some(l => l.from === linkFrom && l.to === o.id)) {
+        model.links.push({ from: linkFrom, to: o.id, weight: 100 });
+        sel = { kind: 'node', id: linkFrom };
+        setHint('Verbunden. Nächstes Startobjekt antippen oder „Verbinden“ beenden.', true);
+      }
+      linkFrom = null; changed(); return;
+    }
+    render(); return;
+  }
+  sel = { kind: 'node', id: o.id };
+  const [wx, wy] = toWorld(e);
+  drag = { type: 'node', o, dx: wx - o.x, dy: wy - o.y, moved: false };
+  svg.setPointerCapture(e.pointerId);
+  render(); renderSide();
+}
+svg.addEventListener('pointerdown', e => {
+  if (pts.size > 1) return;
+  if (linkMode) { linkFrom = null; render(); }
+  if (sel) { sel = null; render(); renderSide(); }
+  drag = { type: 'pan', sx: e.clientX - view.x, sy: e.clientY - view.y };
+  svg.setPointerCapture(e.pointerId);
+});
+svg.addEventListener('pointermove', e => {
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!drag) return;
+  if (drag.type === 'pinch') {
+    if (pts.size < 2) return;
+    const [a, b] = [...pts.values()], r = svg.getBoundingClientRect();
+    const k = Math.min(3, Math.max(0.25, drag.k0 * Math.hypot(a.x - b.x, a.y - b.y) / drag.d0));
+    view.k = k; view.x = (a.x + b.x) / 2 - r.left - drag.wx * k; view.y = (a.y + b.y) / 2 - r.top - drag.wy * k;
+    applyView(); return;
+  }
+  if (drag.type === 'pan') { view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView(); return; }
+  const [wx, wy] = toWorld(e);
+  const nx = Math.round((wx - drag.dx) / 10) * 10, ny = Math.round((wy - drag.dy) / 10) * 10;
+  if (nx === drag.o.x && ny === drag.o.y) return;
+  drag.o.x = nx; drag.o.y = ny; drag.moved = true; render();
+});
+svg.addEventListener('pointerup', pointerEnd);
+svg.addEventListener('pointercancel', pointerEnd);
+svg.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.min(3, Math.max(0.25, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; applyView();
+}, { passive: false });
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, textarea')) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  if (e.key === 'Escape') { linkMode = false; linkFrom = null; $('#btnLink').classList.remove('on'); setHint(); render(); }
+});
+
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const DEFAULT_HINT = TOUCH ? 'Objekt ziehen = verschieben · wischen = schwenken · zwei Finger = zoomen · „⇄“ tauscht Mensch/Bot'
+  : 'Objekte ziehen · Hintergrund ziehen zum Schwenken · Mausrad zum Zoomen · „⇄“ tauscht Mensch und Bot';
+let hintTimer;
+function setHint(s, autoHide) {
+  const h = $('#hint'); h.textContent = s || DEFAULT_HINT; h.style.display = '';
+  clearTimeout(hintTimer); if (!s || autoHide) hintTimer = setTimeout(() => { h.style.display = 'none'; }, s ? 4000 : 7000);
+}
+$('#btnDel').onclick = deleteSelection;
+$('#btnFit').onclick = fitView;
+$('#btnPanel').onclick = () => { document.body.classList.toggle('panelHidden'); requestAnimationFrame(fitView); };
+$('#btnLink').onclick = () => {
+  linkMode = !linkMode; linkFrom = null;
+  $('#btnLink').classList.toggle('on', linkMode);
+  setHint(linkMode ? 'Verbinden: erst Start-, dann Zielobjekt antippen (Esc beendet)' : '');
+  render();
+};
+
+// ---------- Eigenschaften-Panel ----------
+function field(label, input) { return `<label class="f"><span>${label}</span>${input}</label>`; }
+function num(key, val, attrs = '') { return `<input type="number" step="any" data-k="${key}" value="${esc(val ?? '')}" ${attrs}>`; }
+function distEditor(d) {
+  let h = field('Verteilung', `<select data-k="dist.type">${Object.entries(DISTS).map(([k, v]) =>
+    `<option value="${k}" ${k === d.type ? 'selected' : ''}>${v.label}</option>`).join('')}</select>`);
+  DISTS[d.type].params.forEach((p, i) => { const k = 'abc'[i]; h += field(p, num('dist.' + k, d[k] ?? 0, 'min="0"')); });
+  return h;
+}
+function distMean(d) {
+  const a = +d.a || 0, b = +d.b || 0, c = +d.c || 0;
+  return { fest: a, exp: a, gleich: (a + b) / 2, normal: a, dreieck: (a + b + c) / 3 }[d.type] ?? a;
+}
+
+function renderSide() {
+  const side = $('#side'), scroll = side.scrollTop;
+  const u = esc(model.settings.unit || 'Minuten');
+  let h = '';
+  if (sel && sel.kind === 'node' && byId(sel.id)) {
+    const o = byId(sel.id);
+    h += `<h2 style="color:${nodeColor(o)}">${esc(o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'Clearing (manuelle Klärung)' : sc().worker[o.worker]) : typeName(o.type))}</h2>`;
+    h += field('Name', `<input data-k="name" value="${esc(o.name)}">`);
+    h += lookEditor(o);
+    if (o.type === 'source') {
+      h += `<h3>Zeit zwischen zwei Ankünften (${u})${calOn() ? ' bei 100 % Aufkommen' : ''}</h3>` + distEditor(o.dist);
+      h += calOn() ? profileEditor(o) : `<div class="box small">Aufkommen nach Uhrzeit und Wochentag: <button id="btnCalOn">🕒 Kalender einschalten</button></div>`;
+      h += field(`${esc(itemsW())} je Ankunft`, num('batch', o.batch || 1, 'min="1" step="1"'));
+      h += field('Max. Anzahl (0 = ∞)', num('limit', o.limit || 0, 'min="0" step="1"'));
+    }
+    if (o.type === 'queue') h += field('Kapazität (0 = ∞)', num('capacity', o.capacity || 0, 'min="0" step="1"'));
+    if (o.type === 'activity') h += activityEditor(o, u);
+    if (o.type !== 'sink') h += routingEditor(o);
+    h += '<div class="row"><button id="sideDup">⧉ Duplizieren</button><button id="sideDel">Objekt löschen</button></div>';
+    if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) h += compareBox(o);
+    h += resultsFor(o.id);
+    if (o.type === 'queue') h += chartBlock([o.id], 'Vorrat im Zeitverlauf');
+  } else if (sel && sel.kind === 'link') {
+    const l = model.links[sel.idx], from = byId(l.from);
+    h += `<h2>${l.error ? '⚠ Fehlerpfad (Klärfälle)' : 'Verbindung'}</h2><p>${esc(from.name)} → ${esc(byId(l.to).name)}</p>`;
+    if (!l.error) {
+      h += field('Beschriftung', `<input id="linkLabel" value="${esc(l.label || '')}" placeholder="z. B. „unvollständig“">`);
+      if (from.routing === 'prozent') h += field('Anteil (%)', `<input type="number" min="0" data-link="${sel.idx}" value="${+l.weight || 0}">`);
+    } else h += `<p class="muted small">Die Fehlerquote stellst du beim Bot „${esc(from.name)}“ ein.</p>`;
+    h += '<div class="row"><button id="sideDel">Verbindung löschen</button></div>';
+  } else if (sideMode === 'variants') h += variantsPanel();
+  else if (sideMode === 'experiment') h += experimentPanel();
+  else h += overviewPanel(u);
+  side.innerHTML = h;
+  side.scrollTop = scroll;
+  bindSide(side);
+}
+
+function lookEditor(o) {
+  const icons = Object.keys(ICONS).map(k => `<button data-icon="${k}" title="${esc(ICON_NAMES[k] || k)}" class="${o.icon === k ? 'on' : ''}" style="color:${nodeColor(o)}">${iconSvg(k)}</button>`).join('');
+  const emos = EMOJIS.map(e => `<button data-icon="${e}" class="${o.icon === e ? 'on' : ''}">${e}</button>`).join('');
+  const own = o.icon && !ICONS[o.icon] && !EMOJIS.includes(o.icon) ? o.icon : '';
+  return `<details class="look" ${lookOpen ? 'open' : ''}><summary>🎨 Darstellung & Texte</summary>
+    ${field('Untertitel', `<input data-k="note" value="${esc(o.note || '')}" placeholder="${esc(autoSubtitle(o))}">`)}
+    <p class="muted small" style="margin:0">Leer lassen = automatisch (zeigt die Einstellungen).</p>
+    <label style="display:block;margin:8px 0"><span>Beschreibung / Notiz</span>
+      <textarea data-k="desc" rows="2" placeholder="Erscheint als Tooltip und hier im Panel">${esc(o.desc || '')}</textarea></label>
+    <h3>Symbol</h3><div class="iconGrid"><button data-icon="" title="automatisch" class="${!o.icon ? 'on' : ''}" style="font-size:12px">Auto</button>${icons}${emos}</div>
+    ${field('Eigenes Emoji / Zeichen', `<input id="iconTxt" maxlength="8" value="${esc(own)}" placeholder="z. B. 🏥 oder A1">`)}
+    <h3>Farbe</h3><div class="swatches"><button data-color="" title="automatisch" class="${!o.color ? 'on' : ''}" style="background:${autoColor(o)}">A</button>${
+      SWATCHES.map(c => `<button data-color="${c}" title="${c}" class="${o.color === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}
+      <input type="color" id="colorIn" value="${/^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : '#2563eb'}" title="eigene Farbe"></div>
+  </details>${o.desc ? `<p class="small" style="white-space:pre-wrap">📝 ${esc(o.desc)}</p>` : ''}`;
+}
+
+function activityEditor(o, u) {
+  const W_ = sc().worker;
+  let h = '<h3>Besetzung</h3><div class="seg">' +
+    ['mensch', 'bot', 'extern'].map(w => `<button data-worker="${w}" class="${o.worker === w ? 'on' : ''}">${
+      { mensch: '👤 Mensch', bot: '🤖 ' + esc(scKey === 'behoerde' ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
+  if (calOn()) {
+    const c = model.settings.calendar;
+    h += `<p class="small ${o.worker === 'mensch' ? 'muted' : 'good'}">${o.worker === 'mensch'
+      ? `🕒 Arbeitet in der Dienstzeit: ${dayList(c.workDays)} ${hhmm(c.workStart)}–${hhmm(c.workEnd)} Uhr. Angefangene Fälle ruhen bis zum nächsten Dienstbeginn.`
+      : '🕒 Arbeitet rund um die Uhr (24/7), auch nachts und am Wochenende.'}</p>`;
+  }
+  if (o.worker === 'extern') h += '<p class="muted small">Externe Wartezeit, z. B. bis Unterlagen nachgereicht werden. Kein Personal, daher viele parallele Plätze.</p>';
+  h += field(o.worker === 'bot' ? 'Bot-Instanzen (parallel)' : o.worker === 'extern' ? 'Parallele Fälle' : 'Anzahl Arbeitsplätze',
+    num('servers', o.servers, 'min="1" step="1"'));
+  h += `<h3>Bearbeitungszeit ${o.worker === 'bot' ? 'eines Menschen' : ''} (${u})</h3>` + distEditor(o.dist);
+  if (o.worker === 'bot') {
+    const m = distMean(o.dist);
+    h += `<h3>Effizienzfaktor des Bots</h3>
+      ${field(`Zeitersparnis <b id="effVal">${o.efficiency} %</b>`, `<input type="range" min="0" max="100" step="5" id="effRange" value="${o.efficiency}">`)}
+      <p class="muted small" id="effInfo">Ø ${fmtDur(m)} (Mensch) → <b>Ø ${fmtDur(m * timeFactor(o))}</b> (Bot)</p>`;
+  }
+  if (o.worker !== 'extern' && !o.clearing) h += errorEditor(o);
+  h += costEditor(o);
+  if (o.worker !== 'extern' && o.worker !== 'bot') h += `<h3>Rolle</h3>
+    <label class="f"><span>🔎 Clearing-Station<br><span class="muted small">klärt Fehlerfälle von Bots und gibt sie an den Prozess zurück</span></span>
+    <input type="checkbox" id="clearRole" ${o.clearing ? 'checked' : ''} style="width:auto"></label>`;
+  return h;
+}
+
+// Kosten: Personal je Stunde, Bot je Monat und Fall
+const fmtMoney = v => (+v || 0).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: Math.abs(v) < 1000 ? 2 : 0, maximumFractionDigits: Math.abs(v) < 1000 ? 2 : 0 });
+const isMoneyKey = k => /Kosten/.test(k);
+function costEditor(o) {
+  let h = '<h3>Kosten</h3>';
+  if (o.worker === 'extern') return h + field('€ je Fall (z. B. Porto)', num('costCase', o.costCase || 0, 'min="0"'));
+  h += field('👤 € je Stunde und Platz', num('costHour', o.costHour || 0, 'min="0"'));
+  h += field('👤 Sachkosten € je Fall', num('costCase', o.costCase || 0, 'min="0"'));
+  if (!o.clearing) {
+    h += field('🤖 € je Monat und Instanz', num('botMonth', o.botMonth || 0, 'min="0"'));
+    h += field('🤖 € je Fall (z. B. KI-Aufruf)', num('botCase', o.botCase || 0, 'min="0" step="0.01"'));
+  }
+  h += `<p class="muted small">Aktiv: ${o.worker === 'bot' ? '🤖 Bot-Kosten' : '👤 Personalkosten'}. Menschen kosten ihre ${calOn() ? 'Dienstzeit' : 'Arbeitszeit'}
+    auch im Leerlauf, Bots laufen ${calOn() ? '24/7' : 'durchgehend'} (${fmtMoney(+o.botMonth || 0)} je Monat ≈ ${fmtMoney((+o.botMonth || 0) / MONTH_HOURS)} je Stunde).</p>`;
+  return h;
+}
+
+// Fehlerquote eines Bots → Klärfälle ins Clearing
+function errTarget(o) { const l = model.links.find(l => l.error && l.from === o.id); return l && byId(l.to) ? byId(l.to) : null; }
+function clearingTargets(o) { return model.objects.filter(x => x.id !== o.id && (x.type === 'queue' || (x.type === 'activity' && x.clearing))); }
+function errorEditor(o) {
+  const rate = +o.errorRate || 0, tgt = errTarget(o), targets = clearingTargets(o);
+  let h = `<h3>Fehlerquote ${o.worker === 'bot' ? 'des Bots' : 'bei Bot-Einsatz'}</h3>
+    ${field(`Klärfälle <b id="errVal">${rate} %</b>`, `<input type="range" min="0" max="50" step="1" id="errRange" value="${rate}">`)}
+    <p class="muted small">Anteil der Fälle, die der Bot nicht richtig bearbeitet. Sie müssen manuell im Clearing geklärt werden
+    und gehen danach dorthin weiter, wohin der Bot sie geschickt hätte.${o.worker !== 'bot' ? ' Gilt nur, solange hier ein Bot arbeitet.' : ''}</p>`;
+  h += field('Klärfälle gehen an', `<select id="errTarget"><option value="">— kein Ziel —</option>${targets.map(x =>
+    `<option value="${x.id}" ${tgt && tgt.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`);
+  if (!model.objects.some(x => x.clearing)) h += `<div class="row"><button id="btnMkClear">＋ Clearing-Station anlegen</button></div>`;
+  if (rate > 0 && !tgt) h += `<p class="err small">⚠ Ohne Ziel können Klärfälle nicht weitergegeben werden.</p>`;
+  return h;
+}
+function setErrTarget(o, to) {
+  model.links = model.links.filter(l => !(l.error && l.from === o.id));
+  if (to) model.links.push({ from: o.id, to, error: true });
+}
+function makeClearing(o) {
+  const q = { id: newId(), type: 'queue', name: 'Korb: Clearing', x: o.x, y: o.y + 170, capacity: 0, routing: 'erste' };
+  const c = { id: newId(), type: 'activity', name: 'Clearing', x: o.x + 190, y: o.y + 170, servers: 1, dist: { type: 'dreieck', a: 8, b: 12, c: 25 },
+    routing: 'erste', worker: 'mensch', clearing: true, efficiency: 0 };
+  model.objects.push(q, c);
+  model.links.push({ from: q.id, to: c.id, weight: 100 });
+  // alle Bots ohne Ziel an die neue Station anschließen
+  for (const a of model.objects) if (a.type === 'activity' && !a.clearing && a.worker !== 'extern' && !errTarget(a)) setErrTarget(a, q.id);
+  if (!(+o.errorRate > 0)) o.errorRate = 10;
+}
+
+function routingEditor(o) {
+  let h = '<h3>Weiterleitung</h3>';
+  h += field('Regel', `<select data-k="routing">${Object.entries(ROUTING).map(([k, v]) =>
+    `<option value="${k}" ${k === o.routing ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
+  const outs = model.links.map((l, i) => ({ l, i })).filter(x => x.l.from === o.id);
+  if (!outs.length) h += '<p class="err">⚠ Noch keine ausgehende Verbindung.</p>';
+  for (const { l, i } of outs) {
+    h += o.routing === 'prozent'
+      ? field('→ ' + esc(byId(l.to).name) + ' (%)', `<input type="number" min="0" data-link="${i}" value="${+l.weight || 0}">`)
+      : `<p class="muted">→ ${esc(byId(l.to).name)}</p>`;
+  }
+  if (o.routing === 'prozent' && outs.length) {
+    const s = outs.reduce((a, x) => a + (+x.l.weight || 0), 0);
+    if (s !== 100) h += `<p class="muted small">Summe ${s} % – wird anteilig verwendet.</p>`;
+  }
+  return h;
+}
+
+function overviewPanel(u) {
+  const s = model.settings;
+  let h = `<h2>Szenario: ${esc(sc().label)}</h2>`;
+  if (scKey === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
+    und werden von Menschen oder Bots bearbeitet; am Ende steht der Bescheid. Wachsende Aktenstapel zeigen Staus.
+    Mit „⇄“ am Arbeitsplatz tauschst du Mensch gegen Bot.</p>`;
+  const errs = validate(model);
+  if (errs.length) h += '<h3>Modellprüfung</h3>' + errs.map(e => `<p class="err">⚠ ${esc(e)}</p>`).join('');
+  h += overallResults();
+  h += potentialBlock();
+  if (lastResults && lastResults.series) h += chartBlock(queueIds(), `${scKey === 'behoerde' ? 'Arbeitsvorrat in den Körben' : 'Warteschlangen'} im Zeitverlauf`);
+  h += '<h3>Simulation</h3>';
+  h += calendarSettings();
+  h += field(`Laufzeit (${u})${calOn() ? ` <span class="muted">= ${fmt(s.duration / WEEK, 1)} Wochen</span>` : ''}`, `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
+  h += field(`Aufwärmphase (${u})`, `<input type="number" min="0" data-s="warmup" value="${s.warmup}">`);
+  h += field('Zeiteinheit', `<input data-s="unit" value="${u}">`);
+  if (!calOn()) h += field(`Arbeitstag (${u}, 0 = aus)`, `<input type="number" min="0" data-s="dayLength" value="${s.dayLength || 0}">`);
+  h += `<h3>Begriffe</h3>`;
+  h += field('Fälle heißen', `<input data-s="itemsName" value="${esc(s.itemsName || '')}" placeholder="${esc(sc().items)}">`);
+  for (const t of ['source', 'queue', 'activity', 'sink'])
+    h += field({ source: 'Eingang', queue: 'Warteschlange', activity: 'Arbeitsplatz', sink: 'Ausgang' }[t] + ' heißt', `<input data-name="${t}" value="${esc((s.names || {})[t] || '')}" placeholder="${esc(sc().names[t])}">`);
+  h += `<h3>Stau-Anzeige</h3>`;
+  h += field('Stau-Warnung ab', `<input type="number" min="1" data-s="stauWarn" value="${s.stauWarn || 5}">`);
+  h += field('Starker Stau ab', `<input type="number" min="1" data-s="stauCrit" value="${s.stauCrit || 15}">`);
+  h += field('Anzahl Versuche', `<input type="number" min="2" max="200" step="1" data-s="trials" value="${s.trials}">`);
+  h += field('Zufalls-Startwert', `<input type="number" step="1" data-s="seed" value="${s.seed}">`);
+  if (!lastResults && !lastTrials) h += `<h3>So geht's</h3><p class="muted small">
+    1. ▶ Start zeigt den Ablauf animiert – Stapel über den Körben zeigen Staus.<br>
+    2. „⇄ Bot“ an einem Arbeitsplatz tauscht Mensch gegen Maschine (auch während der Animation).<br>
+    3. Arbeitsplatz antippen → „⚖ Mensch vs. Bot vergleichen“ rechnet beide Varianten mit denselben Zufallszahlen durch.<br>
+    4. 🔍 Bot-Potenzial prüft alle Arbeitsplätze auf einmal.<br>
+    5. 📌 Referenz merken, Änderungen machen, neu rechnen – die Differenz wird angezeigt.<br>
+    6. 🗂 Varianten speichert verschiedene Stände und vergleicht sie gemeinsam.<br>
+    7. 🧪 Experiment variiert einen Wert (z. B. Anzahl Plätze) und sucht das Optimum.<br>
+    8. 🎨 Objekt antippen → „Darstellung & Texte“: eigene Symbole, Farben, Untertitel und Notizen.</p>`;
+  h += `<p class="muted small ver">FlussSim ${APP_VERSION}</p>`;
+  return h;
+}
+
+function bindSide(side) {
+  side.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
+    const o = byId(sel.id), path = inp.dataset.k.split('.');
+    let v = inp.value; if (inp.type === 'number') v = +v;
+    if (path.length === 2) { o[path[0]][path[1]] = v; if (path[1] === 'type') fillDistDefaults(o.dist); }
+    else o[path[0]] = typeof v === 'string' && ['note', 'desc', 'name'].includes(path[0]) ? v.trim() : v;
+    if (['name', 'note', 'desc'].includes(path[0])) cosmetic(); else changed();
+  });
+  // Darstellung
+  side.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => { byId(sel.id).icon = b.dataset.icon || undefined; cosmetic(); });
+  side.querySelectorAll('[data-color]').forEach(b => b.onclick = () => { byId(sel.id).color = b.dataset.color || undefined; cosmetic(); });
+  const iconTxt = $('#iconTxt'); if (iconTxt) iconTxt.onchange = () => { byId(sel.id).icon = iconTxt.value.trim() || undefined; cosmetic(); };
+  const colorIn = $('#colorIn');
+  if (colorIn) { colorIn.oninput = () => { byId(sel.id).color = colorIn.value; render(); }; colorIn.onchange = () => { byId(sel.id).color = colorIn.value; cosmetic(); }; }
+  const look = side.querySelector('details.look'); if (look) look.ontoggle = () => { lookOpen = look.open; };
+  const ll = $('#linkLabel'); if (ll) ll.onchange = () => { model.links[sel.idx].label = ll.value.trim() || undefined; cosmetic(); };
+  side.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => {
+    model.settings.names = { ...(model.settings.names || {}), [inp.dataset.name]: inp.value.trim() };
+    if (!inp.value.trim()) delete model.settings.names[inp.dataset.name];
+    save(); buildHeader(); renderSide();
+  });
+  const dup = $('#sideDup'); if (dup) dup.onclick = () => duplicate(byId(sel.id));
+  bindVariants(side); bindExperiment(side);
+  side.querySelectorAll('[data-link]').forEach(inp => inp.onchange = () => { model.links[+inp.dataset.link].weight = +inp.value; changed(); });
+  side.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => {
+    model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value.trim();
+    if (inp.dataset.s === 'itemsName') cosmetic(); else changed();
+  });
+  side.querySelectorAll('[data-worker]').forEach(b => b.onclick = () => setWorker(byId(sel.id), b.dataset.worker));
+  bindCalendar(side);
+  side.querySelectorAll('.prof').forEach(bindProfile);
+  const preset = $('#profPreset');
+  if (preset) preset.onchange = () => { if (!preset.value) return; byId(sel.id).profile = cloneProfile(preset.value); changed(); };
+  const calBtn = $('#btnCalOn');
+  if (calBtn) calBtn.onclick = () => { model.settings.calendar.on = true; normalize(model); changed(); };
+  const errR = $('#errRange');
+  if (errR) {
+    errR.oninput = () => { const o = byId(sel.id); o.errorRate = +errR.value; $('#errVal').textContent = o.errorRate + ' %'; save(); render(); };
+    errR.onchange = () => changed();
+  }
+  const errT = $('#errTarget'); if (errT) errT.onchange = () => { setErrTarget(byId(sel.id), errT.value); changed(); };
+  const mk = $('#btnMkClear'); if (mk) mk.onclick = () => { makeClearing(byId(sel.id)); changed(); fitView(); };
+  const role = $('#clearRole'); if (role) role.onchange = () => { byId(sel.id).clearing = role.checked; changed(); };
+  const eff = $('#effRange');
+  if (eff) {
+    eff.oninput = () => {
+      const o = byId(sel.id); setEfficiency(o, +eff.value);
+      $('#effVal').textContent = o.efficiency + ' %';
+      const m = distMean(o.dist);
+      $('#effInfo').innerHTML = `Ø ${fmtDur(m)} (Mensch) → <b>Ø ${fmtDur(m * timeFactor(o))}</b> (Bot)`;
+    };
+    eff.onchange = () => renderSide();
+  }
+  const d = $('#sideDel'); if (d) d.onclick = deleteSelection;
+  const cmp = $('#btnCompare'); if (cmp) cmp.onclick = () => runCompare(byId(sel.id));
+  const ref = $('#btnRef'); if (ref) ref.onclick = setReference;
+  const refDel = $('#btnRefDel'); if (refDel) refDel.onclick = () => { reference = null; renderSide(); };
+  const pot = $('#btnPot2'); if (pot) pot.onclick = runPotential;
+  side.querySelectorAll('[data-goto]').forEach(b => b.onclick = e => { e.preventDefault(); sel = { kind: 'node', id: b.dataset.goto }; render(); renderSide(); });
+  side.querySelectorAll('.chart').forEach(bindChart);
+}
+
+function fillDistDefaults(d) {
+  const m = +d.a || 5;
+  if (d.type === 'gleich') { d.a = +(m * 0.5).toFixed(2); d.b = +(m * 1.5).toFixed(2); }
+  if (d.type === 'normal') { d.a = m; d.b = +(m * 0.2).toFixed(2); }
+  if (d.type === 'dreieck') { d.a = +(m * 0.6).toFixed(2); d.b = m; d.c = +(m * 1.6).toFixed(2); }
+}
+
+// ---------- Kalender & Dienstzeiten ----------
+function dayList(days) {
+  const on = WEEKDAYS.filter((_, i) => days[i]);
+  if (days.join('') === '1111100') return 'Mo–Fr';
+  return on.join(', ') || 'keine Tage';
+}
+function calendarSettings() {
+  const c = model.settings.calendar;
+  let h = `<h3>Kalender & Dienstzeiten</h3>
+    <label class="f"><span>Uhrzeit & Wochentage simulieren</span><input type="checkbox" id="calOn" ${c.on ? 'checked' : ''} style="width:auto"></label>`;
+  if (!c.on) return h + '<p class="muted small">Ohne Kalender arbeiten alle durchgehend.</p>';
+  h += field('Dienstbeginn', `<input type="time" step="900" data-cal="workStart" value="${hhmm(c.workStart)}">`);
+  h += field('Dienstende', `<input type="time" step="900" data-cal="workEnd" value="${hhmm(c.workEnd)}">`);
+  h += `<div class="seg">${WEEKDAYS.map((d, i) => `<button data-calday="${i}" class="${c.workDays[i] ? 'on' : ''}">${d}</button>`).join('')}</div>
+    <p class="muted small">👤 Menschen arbeiten nur in dieser Dienstzeit, 🤖 Bots und ⏳ externe Wartezeiten rund um die Uhr.
+    Die Simulation beginnt am Montag 00:00 Uhr. Das Aufkommen stellst du beim ${esc(sc().names.source)} ein.</p>`;
+  return h;
+}
+function bindCalendar(side) {
+  const on = side.querySelector('#calOn');
+  if (on) on.onchange = () => {
+    model.settings.calendar.on = on.checked;
+    if (on.checked && model.settings.duration < WEEK) { model.settings.duration = 4 * WEEK; model.settings.warmup = WEEK; }
+    normalize(model); changed(); fitView();
+  };
+  side.querySelectorAll('[data-cal]').forEach(inp => inp.onchange = () => {
+    const [hh, mm] = (inp.value || '00:00').split(':').map(Number);
+    model.settings.calendar[inp.dataset.cal] = Math.min(DAY, hh * 60 + mm);
+    changed();
+  });
+  side.querySelectorAll('[data-calday]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.calday; model.settings.calendar.workDays[i] = model.settings.calendar.workDays[i] ? 0 : 1; changed();
+  });
+}
+
+// Aufkommensprofil: Balken per Finger/Maus hochziehen (0–300 %)
+const PROF_MAX = 300;
+function profileEditor(o) {
+  const p = o.profile, c = model.settings.calendar, cal = new Calendar(c);
+  let tot = 0, off = 0;
+  for (let d = 0; d < 7; d++) for (let hr = 0; hr < 24; hr++) {
+    const w = p.hours[hr] * p.days[d]; tot += w;
+    if (!cal.onDuty(d * DAY + hr * 60 + 30)) off += w;
+  }
+  const preset = Object.entries(PROFILES).find(([, v]) => v.hours.join() === p.hours.join() && v.days.join() === p.days.join());
+  return `<h3>Aufkommen nach Uhrzeit</h3>${profileSvg(o, 'hours')}
+    <h3>Aufkommen nach Wochentag</h3>${profileSvg(o, 'days')}
+    <p class="muted small">Balken hochziehen oder antippen · 100 % = Grundaufkommen · grau hinterlegt = außerhalb der Dienstzeit</p>
+    ${field('Vorlage', `<select id="profPreset"><option value="">${preset ? '' : 'eigenes Profil'}</option>${Object.entries(PROFILES).map(([k, v]) =>
+      `<option value="${k}" ${preset && preset[0] === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
+    <div class="box small"><b>≈ ${fmt(Math.round(weeklyVolume(o)), 0)} ${esc(itemsW())} pro Woche</b>
+      · davon <b>${fmt(tot ? off / tot * 100 : 0, 0)} %</b> außerhalb der Dienstzeit (Bots könnten sie sofort bearbeiten)</div>`;
+}
+function profileSvg(o, key) {
+  const vals = o.profile[key], n = vals.length, Wc = 360, Hc = key === 'hours' ? 130 : 110, pl = 30, pb = 18, pt = 14;
+  const bw = (Wc - pl) / n, y = v => pt + (1 - v / PROF_MAX) * (Hc - pt - pb);
+  const c = model.settings.calendar;
+  let g = '';
+  // Dienstzeit-Hintergrund
+  for (let i = 0; i < n; i++) {
+    const duty = key === 'hours' ? (i * 60 >= c.workStart && (i + 1) * 60 <= c.workEnd) : !!c.workDays[i];
+    if (!duty) g += `<rect x="${pl + i * bw}" y="${pt}" width="${bw}" height="${Hc - pt - pb}" fill="var(--line)" opacity=".35"/>`;
+  }
+  for (const v of [0, 100, 200, 300]) g += `<line class="grid" x1="${pl}" x2="${Wc}" y1="${y(v)}" y2="${y(v)}" ${v === 100 ? 'stroke-dasharray="4 3"' : ''}/>
+    <text class="axis" x="${pl - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`;
+  for (let i = 0; i < n; i++) {
+    const v = vals[i], top = y(v), hgt = Math.max(0, y(0) - top);
+    g += `<rect class="pbar" data-i="${i}" x="${pl + i * bw + 1}" y="${top}" width="${bw - 2}" height="${hgt}" rx="2" fill="var(--src)"/>`;
+    const lbl = key === 'hours' ? (i % 3 === 0 ? String(i) : '') : WEEKDAYS[i];
+    if (lbl) g += `<text class="axis" x="${pl + i * bw + bw / 2}" y="${Hc - 5}" text-anchor="middle">${lbl}</text>`;
+    if (key === 'days') g += `<text class="axis" x="${pl + i * bw + bw / 2}" y="${top - 3}" text-anchor="middle">${v}</text>`;
+  }
+  g += `<text class="axis pval" x="${Wc}" y="10" text-anchor="end"></text>`;
+  return `<div class="prof" data-key="${key}" data-n="${n}" data-w="${Wc}" data-h="${Hc}" data-pl="${pl}" data-pb="${pb}" data-pt="${pt}">
+    <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="Aufkommen nach ${key === 'hours' ? 'Uhrzeit' : 'Wochentag'}"
+      style="display:block;width:100%;height:auto;touch-action:none;cursor:ns-resize">${g}</svg></div>`;
+}
+function bindProfile(div) {
+  const o = byId(sel.id), key = div.dataset.key, vals = o.profile[key];
+  const n = +div.dataset.n, Wc = +div.dataset.w, Hc = +div.dataset.h, pl = +div.dataset.pl, pb = +div.dataset.pb, pt = +div.dataset.pt;
+  const svgEl = div.querySelector('svg'), lbl = div.querySelector('.pval');
+  let active = false, dirty = false;
+  const apply = e => {
+    const r = svgEl.getBoundingClientRect();
+    const sx = (e.clientX - r.left) / r.width * Wc, sy = (e.clientY - r.top) / r.height * Hc;
+    const i = Math.floor((sx - pl) / ((Wc - pl) / n));
+    if (i < 0 || i >= n) return;
+    const v = Math.max(0, Math.min(PROF_MAX, Math.round((1 - (sy - pt) / (Hc - pt - pb)) * PROF_MAX / 5) * 5));
+    vals[i] = v; dirty = true;
+    const bar = svgEl.querySelector(`.pbar[data-i="${i}"]`), top = pt + (1 - v / PROF_MAX) * (Hc - pt - pb);
+    bar.setAttribute('y', top); bar.setAttribute('height', Math.max(0, Hc - pb - top));
+    lbl.textContent = `${key === 'hours' ? `${i}–${i + 1} Uhr` : WEEKDAYS[i]}: ${v} %`;
+  };
+  svgEl.addEventListener('pointerdown', e => { active = true; svgEl.setPointerCapture(e.pointerId); apply(e); });
+  svgEl.addEventListener('pointermove', e => { if (active) apply(e); });
+  const end = () => { if (!active) return; active = false; if (dirty) changed(); };
+  svgEl.addEventListener('pointerup', end); svgEl.addEventListener('pointercancel', end);
+}
+
+// ---------- Ergebnisse ----------
+const mean = v => (v && typeof v === 'object') ? v.mean : v;
+function valCell(k, v) {
+  if (/Durchlaufzeit/.test(k) && !mean(v)) return '<td class="n muted">–</td>';
+  const f = x => isTimeKey(k) ? fmtDur(x) : isMoneyKey(k) ? fmtMoney(x) : fmt(x);
+  if (v && typeof v === 'object') return `<td class="n">${f(v.mean)}<br><span class="muted small">${f(v.lo)} – ${f(v.hi)}</span></td>`;
+  return `<td class="n">${f(v)}</td>`;
+}
+function resultsFor(id) {
+  const src = lastTrials || lastResults; if (!src || !src.objects[id]) return '';
+  const r = src.objects[id];
+  let h = `<h3>Ergebnisse${lastTrials ? ` (Ø aus ${lastTrials.n} Versuchen, 95 %-KI)` : ''}</h3>${liveWarning()}<table>`;
+  for (const k in r) if (k !== 'name' && k !== 'type') h += `<tr><td>${keyLabel(k)}</td>${valCell(k, r[k])}</tr>`;
+  if (r.type === 'activity') {
+    const b = mean(r['Auslastung %']), bl = mean(r['Blockiert %']);
+    h += `<tr><td colspan="2"><div class="bar"><div style="width:${b}%;background:var(--busy)"></div>
+      <div style="width:${bl}%;background:var(--blocked)"></div></div>
+      <span class="muted small">grün = arbeitet · rot = blockiert · grau = wartet auf Arbeit</span></td></tr>`;
+  }
+  return h + '</table>';
+}
+
+function liveWarning() {
+  return liveSwapped && !lastTrials ? '<p class="warn small">⚠ Während des Laufs umgestellt – die Zahlen mischen beide Varianten. Für saubere Werte neu starten oder ⚖ vergleichen.</p>' : '';
+}
+const BETTER_LOWER = { 'Ø Durchlaufzeit': true, 'Ø Bestand im System': true, 'Bestand am Ende': true, 'Anteil mit Clearing %': true, 'Kosten je Fall': true, 'Kosten gesamt': true };
+function deltaCell(k, now, ref) {
+  if (ref == null || !isFinite(ref)) return '<td></td>';
+  const d = now - ref, pct = ref ? d / Math.abs(ref) * 100 : 0;
+  if (Math.abs(pct) < 0.5) return '<td class="n muted">±0 %</td>';
+  const good = BETTER_LOWER[k] ? d < 0 : d > 0;
+  return `<td class="n ${good ? 'good' : 'crit'}">${d < 0 ? '▼' : '▲'} ${fmt(Math.abs(pct), 1)} %<br><span class="small">${good ? 'besser' : 'schlechter'}</span></td>`;
+}
+function overallResults() {
+  const src = lastTrials || lastResults; if (!src) return '';
+  const title = lastTrials ? `Gesamt – ${lastTrials.n} Versuche (Mittel, 95 %-KI)` : `Gesamt – nach ${fmtClock(src.time)}`;
+  let h = `<h3>${title}</h3>`;
+  h += liveWarning();
+  if (!lastTrials && sim && sim.t < +model.settings.warmup) h += `<p class="muted small">⏳ Aufwärmphase läuft – die Statistik beginnt bei ${fmtClock(+model.settings.warmup)}.</p>`;
+  h += `<table><tr><th>Kennzahl</th><th class="n">Wert</th>${reference ? '<th class="n">Δ zur Referenz</th>' : ''}</tr>`;
+  for (const k of ['Ø Durchlaufzeit', 'Durchsatz gesamt', 'Ø Bestand im System', 'Bestand am Ende', 'Anteil mit Clearing %', 'Kosten je Fall', 'Kosten gesamt']) {
+    if (!(k in src.overall)) continue;
+    if ((k === 'Anteil mit Clearing %' || isMoneyKey(k)) && !mean(src.overall[k]) && !(reference && reference.overall[k])) continue;
+    h += `<tr><td>${keyLabel(k)}</td>${valCell(k, src.overall[k])}${reference ? deltaCell(k, mean(src.overall[k]), reference.overall[k]) : ''}</tr>`;
+  }
+  h += '</table>';
+  if (reference) h += `<p class="muted small">Referenz: ${esc(reference.label)} · <button id="btnRefDel">Referenz löschen</button></p>`;
+  h += `<div class="row"><button id="btnRef">📌 Als Referenz merken</button></div>`;
+  // Engpass
+  const bn = bottleneckOf(src);
+  h += `<h3>Engpass-Übersicht</h3><table><tr><th>Schritt</th><th class="n">Kennzahl</th></tr>`;
+  for (const o of model.objects) {
+    const r = src.objects[o.id]; if (!r) continue;
+    const isBn = bn && bn.id === o.id;
+    if (r.type === 'activity' && o.worker !== 'extern') {
+      const load = mean(r['Auslastung %']) + mean(r['Blockiert %']);
+      h += `<tr><td>${o.worker === 'bot' ? '🤖' : o.clearing ? '🔎' : '👤'} <a href="#" data-goto="${o.id}">${esc(r.name)}</a>${isBn ? ' <b class="crit">⛔ Engpass</b>' : ''}</td>
+        <td class="n">${fmt(load, 0)} % belegt</td></tr>`;
+    }
+    if (r.type === 'queue') {
+      const lvl = stauLevel(mean(r['Ø Länge']));
+      h += `<tr><td>📥 <a href="#" data-goto="${o.id}">${esc(r.name)}</a></td><td class="n ${lvl === 'ok' ? '' : lvl}">${lvl !== 'ok' ? (lvl === 'crit' ? '⛔ ' : '⚠ ') : ''}Ø ${fmtDur(mean(r['Ø Wartezeit']))} warten</td></tr>`;
+    }
+    if (r.type === 'source' && mean(r['Abgewiesen']) > 0) h += `<tr><td>${esc(r.name)}</td><td class="n crit">⚠ ${fmt(mean(r['Abgewiesen']), 1)} abgewiesen</td></tr>`;
+  }
+  return h + '</table>';
+}
+function bottleneckOf(src) {
+  let best = null;
+  for (const o of model.objects) {
+    const r = src.objects[o.id];
+    if (!r || r.type !== 'activity' || o.worker === 'extern') continue;
+    const load = mean(r['Auslastung %']) + mean(r['Blockiert %']);
+    if (!best || load > best.load) best = { id: o.id, name: r.name, load };
+  }
+  return best;
+}
+function setReference() {
+  const src = lastTrials || lastResults; if (!src) return;
+  const bots = model.objects.filter(o => o.type === 'activity' && o.worker === 'bot').map(o => o.name);
+  reference = {
+    overall: Object.fromEntries(Object.entries(src.overall).map(([k, v]) => [k, mean(v)])),
+    label: (bots.length ? 'Bots: ' + bots.join(', ') : 'nur Menschen') + (lastTrials ? ` (${lastTrials.n} Versuche)` : ' (1 Lauf)'),
+  };
+  renderSide();
+}
+
+// ---------- Vergleich Mensch vs. Bot ----------
+function simOpts(extra = {}) { const s = model.settings; return { duration: s.duration, warmup: s.warmup, seed: s.seed, calendar: s.calendar, unit: s.unit, ...extra }; }
+const clone = x => JSON.parse(JSON.stringify(x));
+function variant(changes) {
+  const m = snapshot();
+  for (const [id, w] of Object.entries(changes)) m.objects.find(o => o.id === id).worker = w;
+  return m;
+}
+const dlzOf = r => r.overall['Ø Durchlaufzeit'];
+
+function runCompare(o) {
+  if (!checkModel()) return;
+  $('#btnCompare').disabled = true; $('#btnCompare').textContent = 'rechne …';
+  setTimeout(() => {
+    const n = Math.max(2, Math.min(200, Math.round(model.settings.trials || 10)));
+    const human = trials(variant({ [o.id]: 'mensch' }), simOpts(), n);
+    const bot = trials(variant({ [o.id]: 'bot' }), simOpts(), n);
+    compareResult = { id: o.id, n, human, bot, eff: o.efficiency };
+    renderSide();
+  }, 30);
+}
+function verdictText(d, base, extraBn) {
+  const pct = d.mean / base * 100;
+  if (!d.significant) return { cls: 'muted', text: `➖ Kein messbarer Effekt auf die Gesamtdurchlaufzeit (${fmt(pct, 1)} %).` };
+  if (pct <= -5) return { cls: 'good', text: `✅ Lohnt sich: Die Gesamtdurchlaufzeit sinkt um ${fmt(-pct, 1)} % (${fmtDur(-d.mean)}).` };
+  if (pct < 0) return { cls: 'warn', text: `➖ Nur geringe Wirkung: −${fmt(-pct, 1)} % Gesamtdurchlaufzeit.${extraBn}` };
+  return { cls: 'crit', text: `⚠ Verschlechterung: +${fmt(pct, 1)} % Gesamtdurchlaufzeit.` };
+}
+function compareBox(o) {
+  let h = `<div class="box"><b>⚖ Lohnt sich hier ein Bot?</b>
+    <p class="muted small">Rechnet beide Varianten mit identischen Anträgen und Zufallszahlen (${model.settings.trials} Versuche).
+    Bot mit ${o.efficiency} % Zeitersparnis${calOn() ? ', rund um die Uhr' : ''}.</p>
+    <button id="btnCompare">⚖ Mensch vs. Bot vergleichen</button>`;
+  const c = compareResult;
+  if (c && c.id === o.id) {
+    const d = pairedDiff(c.human.runs, c.bot.runs, dlzOf), base = c.human.overall['Ø Durchlaufzeit'].mean;
+    const bnH = bottleneckOf(c.human), bnB = bottleneckOf(c.bot);
+    // Wohin verlagert sich der Stau?
+    let shift = null;
+    for (const q of model.objects.filter(x => x.type === 'queue')) {
+      const wh = c.human.objects[q.id]['Ø Wartezeit'].mean, wb = c.bot.objects[q.id]['Ø Wartezeit'].mean;
+      if (wb - wh > 0.5 && (!shift || wb - wh > shift.d)) shift = { name: q.name, d: wb - wh, wh, wb };
+    }
+    const extraBn = bnB && bnB.id !== o.id ? (byId(bnB.id) && byId(bnB.id).clearing ? ' Das Clearing wird zum Engpass.' : ` Der Engpass liegt bei „${esc(bnB.name)}“.`) : '';
+    const v = verdictText(d, base, extraBn);
+    const cH = c.human.overall['Kosten je Fall'].mean, cB = c.bot.overall['Kosten je Fall'].mean;
+    const costLine = cH || cB ? `<p class="small ${cB < cH ? 'good' : 'crit'}" style="margin:0 0 6px">💶 Kosten je ${esc(keyLabel('Kosten je Fall').replace('Kosten je ', ''))}: ${fmtMoney(cH)} → <b>${fmtMoney(cB)}</b> (${cB < cH ? '−' : '+'}${fmt(Math.abs(cB - cH) / (cH || 1) * 100, 0)} %)</p>` : '';
+    h += `<p class="verdict ${v.cls}" style="margin-top:10px">${v.text}</p>${costLine}
+      <p class="small muted">Differenz ${fmtDur(d.mean)} (95 %-KI ${fmtDur(d.lo)} bis ${fmtDur(d.hi)})</p>
+      <table><tr><th>Kennzahl</th><th class="n">👤 Mensch</th><th class="n">🤖 Bot</th></tr>`;
+    const rowK = (label, k, getter) => {
+      const a = getter(c.human), b = getter(c.bot), f = v => isTimeKey(k) ? fmtDur(v) : isMoneyKey(k) ? fmtMoney(v) : fmt(v, 1);
+      h += `<tr><td>${label}</td><td class="n">${f(a)}</td><td class="n">${f(b)}</td></tr>`;
+    };
+    rowK(keyLabel('Ø Durchlaufzeit'), 'Ø Durchlaufzeit', r => r.overall['Ø Durchlaufzeit'].mean);
+    rowK(keyLabel('Durchsatz gesamt'), 'x', r => r.overall['Durchsatz gesamt'].mean);
+    if (c.human.overall['Kosten je Fall'].mean || c.bot.overall['Kosten je Fall'].mean) {
+      rowK(keyLabel('Kosten je Fall'), 'Kosten je Fall', r => r.overall['Kosten je Fall'].mean);
+      rowK(`Kosten „${esc(o.name)}“`, 'Kosten', r => r.objects[o.id]['Kosten'].mean);
+    }
+    rowK(keyLabel('Ø Bestand im System'), 'x', r => r.overall['Ø Bestand im System'].mean);
+    rowK(`Belegung „${esc(o.name)}“ %`, 'x', r => r.objects[o.id]['Auslastung %'].mean + r.objects[o.id]['Blockiert %'].mean);
+    const clearIds = model.objects.filter(x => x.clearing).map(x => x.id);
+    if (+o.errorRate > 0 && errTarget(o)) {
+      rowK(`Klärfälle (${o.errorRate} % Fehler)`, 'x', r => (r.objects[o.id]['Klärfälle'] || { mean: 0 }).mean);
+      for (const id of clearIds) rowK(`Belegung „${esc(byId(id).name)}“ %`, 'x', r => r.objects[id]['Auslastung %'].mean + r.objects[id]['Blockiert %'].mean);
+    }
+    h += `<tr><td>Engpass</td><td class="n">${esc(bnH ? bnH.name : '–')}</td><td class="n">${esc(bnB ? bnB.name : '–')}</td></tr></table>`;
+    if (shift) h += `<p class="small warn">⚠ Stau verlagert sich: „${esc(shift.name)}“ Wartezeit ${fmtDur(shift.wh)} → ${fmtDur(shift.wb)}</p>`;
+  }
+  return h + '</div>';
+}
+
+// ---------- Bot-Potenzial aller Arbeitsplätze ----------
+function runPotential() {
+  if (!checkModel()) return;
+  const acts = model.objects.filter(o => o.type === 'activity' && o.worker !== 'extern' && !o.clearing);
+  if (!acts.length) { alert('Keine Arbeitsplätze im Modell.'); return; }
+  sel = null; render(); stopSim(true);
+  $('#clock').textContent = 'rechne Bot-Potenzial …';
+  setTimeout(() => {
+    const n = Math.max(2, Math.min(200, Math.round(model.settings.trials || 10)));
+    const base = trials(model, simOpts(), n), baseDlz = base.overall['Ø Durchlaufzeit'].mean;
+    const rows = acts.map(o => {
+      const target = o.worker === 'bot' ? 'mensch' : 'bot';
+      const t = trials(variant({ [o.id]: target }), simOpts(), n);
+      const d = pairedDiff(base.runs, t.runs, dlzOf);
+      return { o, target, d, pct: d.mean / baseDlz * 100, bn: bottleneckOf(t), dc: t.overall['Kosten je Fall'].mean - base.overall['Kosten je Fall'].mean };
+    }).sort((a, b) => a.d.mean - b.d.mean);
+    const all = {}; acts.forEach(o => { all[o.id] = 'bot'; });
+    const tAll = trials(variant(all), simOpts(), n);
+    potential = { rows, baseDlz, n, all: pairedDiff(base.runs, tAll.runs, dlzOf), bn: bottleneckOf(base),
+      baseCost: base.overall['Kosten je Fall'].mean, allDc: tAll.overall['Kosten je Fall'].mean - base.overall['Kosten je Fall'].mean };
+    lastTrials = base; lastResults = null;
+    $('#clock').textContent = `Bot-Potenzial: ${n} Versuche je Variante`;
+    renderSide();
+  }, 30);
+}
+function potentialBlock() {
+  let h = `<h3>🔍 Bot-Potenzial je Arbeitsplatz</h3>`;
+  if (!potential) return h + `<p class="muted small">Testet für jeden Arbeitsplatz einzeln den Tausch Mensch ⇄ Bot und sortiert nach Wirkung auf die Gesamtdurchlaufzeit.</p>
+    <div class="row"><button id="btnPot2">🔍 Bot-Potenzial berechnen</button></div>`;
+  const p = potential;
+  h += `<p class="small muted">Ausgangslage: Ø ${fmtDur(p.baseDlz)} Durchlaufzeit · Engpass „${esc(p.bn ? p.bn.name : '–')}“ · ${p.n} Versuche je Variante</p>
+    <table><tr><th>Tausch</th><th class="n">Δ Durchlaufzeit</th></tr>`;
+  for (const r of p.rows) {
+    const cls = !r.d.significant ? 'muted' : r.d.mean < 0 ? 'good' : 'crit';
+    h += `<tr><td>${r.target === 'bot' ? '👤→🤖' : '🤖→👤'} <a href="#" data-goto="${r.o.id}">${esc(r.o.name)}</a>
+      <br><span class="small muted">${r.target === 'bot' ? `Bot −${r.o.efficiency} %${+r.o.errorRate > 0 && errTarget(r.o) ? `, ${r.o.errorRate} % Fehler` : ''}` : 'zurück zum Menschen'} · Engpass danach: ${esc(r.bn ? r.bn.name : '–')}${p.baseCost ? costDelta(r.dc) : ''}</span></td>
+      <td class="n ${cls}">${r.d.mean < 0 ? '▼' : '▲'} ${fmt(Math.abs(r.pct), 1)} %<br><span class="small">${r.d.significant ? fmtDur(r.d.mean) : 'nicht signifikant'}</span></td></tr>`;
+  }
+  const pa = p.all.mean / p.baseDlz * 100;
+  h += `<tr><td><b>Alle Arbeitsplätze als Bot</b></td><td class="n ${p.all.mean < 0 ? 'good' : 'crit'}">${pa < 0 ? '▼' : '▲'} ${fmt(Math.abs(pa), 1)} %</td></tr></table>
+    <div class="row"><button id="btnPot2">↻ neu berechnen</button></div>`;
+  if (p.baseCost) h = h.replace('<b>Alle Arbeitsplätze als Bot</b>', `<b>Alle Arbeitsplätze als Bot</b><br><span class="small muted">${costDelta(p.allDc).replace(' · ', '')}</span>`);
+  return h;
+}
+const costDelta = dc => ` · <span class="${dc <= 0 ? 'good' : 'crit'}">💶 ${dc <= 0 ? '−' : '+'}${fmtMoney(Math.abs(dc))} je Fall</span>`;
+
+// ---------- Hintergrund-Rechnung mit Fortschrittsbalken ----------
+const nTrials = () => Math.max(2, Math.min(200, Math.round(model.settings.trials || 10)));
+function simOptsFor(m) { const s = m.settings; return { duration: s.duration, warmup: s.warmup, seed: model.settings.seed, calendar: s.calendar, unit: s.unit }; }
+function runJobs(jobs, barId, done) {
+  busy = true; const out = []; let i = 0;
+  const step = () => {
+    if (i >= jobs.length) { busy = false; done(out); return; }
+    out.push(jobs[i]()); i++;
+    const bar = document.getElementById(barId); if (bar) bar.style.width = (i / jobs.length * 100) + '%';
+    setTimeout(step, 0);
+  };
+  setTimeout(step, 30);
+}
+// Zeitachse in Stunden, wenn sinnvoll
+function durAxis(maxv) {
+  const d = calOn() || (model.settings.unit === 'Minuten' && maxv >= 120) ? 60 : 1;
+  return { d, f: v => `${fmt(v, Number.isInteger(v) ? 0 : 1)} ${d === 60 ? 'h' : unitShort()}` };
+}
+function shortDur(v) {
+  if (calOn() || (model.settings.unit === 'Minuten' && v >= 60)) return v >= 60 * 48 && calOn() ? `${fmt(v / DAY, 1)} T` : `${fmt(v / 60, 1)} h`;
+  return `${fmt(v, 1)} ${unitShort()}`;
+}
+const backButton = () => `<div class="row"><button id="btnBack">← Zur Übersicht</button></div>`;
+function toggleMode(m) {
+  sideMode = sideMode === m && !sel ? null : m; sel = null;
+  document.body.classList.remove('panelHidden');
+  updateModeButtons(); render(); renderSide(); $('#side').scrollTop = 0;
+}
+function updateModeButtons() {
+  $('#btnVariants').classList.toggle('on', sideMode === 'variants');
+  $('#btnExp').classList.toggle('on', sideMode === 'experiment');
+}
+
+// Balkendiagramm (horizontal) mit 95-%-Konfidenzintervall
+function hbarChart(rows, color, fmtV) {
+  const Wc = 360, rowH = 28, pl = 118, pr = 64, pt = 4, Hc = rows.length * rowH + pt + 20;
+  const max = niceMax(Math.max(...rows.map(r => r.hi)) || 1), x = v => pl + Math.max(0, v) / max * (Wc - pl - pr);
+  let g = '';
+  for (const v of [0, max / 2, max]) g += `<line class="grid" x1="${x(v)}" x2="${x(v)}" y1="${pt}" y2="${Hc - 18}"/>
+    <text class="axis" x="${x(v)}" y="${Hc - 5}" text-anchor="${v === 0 ? 'start' : v === max ? 'end' : 'middle'}">${fmtV(v)}</text>`;
+  rows.forEach((r, i) => {
+    const y = pt + i * rowH;
+    g += `<text class="axis" style="fill:var(--text);font-size:11px" x="${pl - 6}" y="${y + 17}" text-anchor="end">${esc(shortName(r.name))}</text>
+      <rect x="${pl}" y="${y + 6}" width="${Math.max(1, x(r.mean) - pl)}" height="15" rx="3" fill="${color}"><title>${esc(r.name)}: ${fmtV(r.mean)}</title></rect>
+      <path d="M${x(r.lo)},${y + 13.5} H${x(r.hi)} M${x(r.lo)},${y + 9} V${y + 18} M${x(r.hi)},${y + 9} V${y + 18}" stroke="var(--text)" stroke-width="1.2"/>
+      <text class="axis" style="fill:var(--text)" x="${x(r.hi) + 5}" y="${y + 17}">${fmtV(r.mean)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${Wc} ${Hc}" style="display:block;width:100%;height:auto" role="img">${g}</svg>`;
+}
+// Liniendiagramm über einen Parameter mit Konfidenzband
+function lineChart(xs, mean, lo, hi, o) {
+  const Wc = 360, Hc = 160, pl = 46, pr = 14, pt = 12, pb = 24;
+  const ymax = niceMax(Math.max(...hi, o.target || 0) || 1);
+  const x0 = xs[0], x1 = xs[xs.length - 1];
+  const x = v => pl + (x1 === x0 ? 0.5 : (v - x0) / (x1 - x0)) * (Wc - pl - pr), y = v => pt + (1 - Math.max(0, v) / ymax) * (Hc - pt - pb);
+  let g = '';
+  for (const v of [0, ymax / 2, ymax]) g += `<line class="grid" x1="${pl}" x2="${Wc - pr}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${pl - 4}" y="${y(v) + 3}" text-anchor="end">${o.fmtY(v)}</text>`;
+  const every = xs.length > 11 ? 2 : 1;
+  xs.forEach((v, i) => { if (i % every === 0 || i === xs.length - 1 || v === o.cur) g += `<text class="axis" x="${x(v)}" y="${Hc - 8}" text-anchor="middle"
+    ${v === o.cur ? 'style="fill:var(--text);font-weight:700"' : ''}>${fmt(v, Number.isInteger(v) ? 0 : 1)}</text>`; });
+  if (o.cur != null && o.cur >= x0 && o.cur <= x1) g += `<line x1="${x(o.cur)}" x2="${x(o.cur)}" y1="${pt}" y2="${Hc - pb}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
+  if (o.target) g += `<line x1="${pl}" x2="${Wc - pr}" y1="${y(o.target)}" y2="${y(o.target)}" stroke="var(--warn)" stroke-dasharray="5 3" stroke-width="1.5"/>
+    <text class="axis" style="fill:var(--warn);font-weight:600" x="${Wc - pr}" y="${y(o.target) - 4}" text-anchor="end">Ziel</text>`;
+  const band = xs.map((v, i) => `${x(v).toFixed(1)},${y(hi[i]).toFixed(1)}`).concat(xs.map((v, i) => `${x(v).toFixed(1)},${y(lo[i]).toFixed(1)}`).reverse()).join(' ');
+  g += `<polygon points="${band}" fill="${o.color}" opacity=".16"/>`;
+  g += `<polyline points="${xs.map((v, i) => `${x(v).toFixed(1)},${y(mean[i]).toFixed(1)}`).join(' ')}" fill="none" stroke="${o.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  xs.forEach((v, i) => { g += `<circle cx="${x(v)}" cy="${y(mean[i])}" r="${o.best === i ? 5.5 : 3.5}" fill="${o.best === i ? 'var(--good)' : o.color}" stroke="var(--panel)" stroke-width="1.5"><title>${fmt(v)}: ${o.fmtY(mean[i])}</title></circle>`; });
+  return `<h3>${esc(o.title)}</h3><svg viewBox="0 0 ${Wc} ${Hc}" style="display:block;width:100%;height:auto" role="img" aria-label="${esc(o.title)}">${g}</svg>
+    <p class="muted small" style="margin-top:2px">x-Achse: ${esc(o.xlabel)} (fett/gepunktet = aktueller Wert) · Band = 95 %-Konfidenzintervall${o.target ? ' · orange = Ziel' : ''}${o.best != null && o.best >= 0 ? ' · grüner Punkt = Empfehlung' : ''}</p>`;
+}
+
+// ---------- Varianten (Szenario-Manager) ----------
+const snapshot = () => { const m = clone(model); delete m.variants; return m; };
+function modelSummary(m) {
+  const acts = m.objects.filter(o => o.type === 'activity' && o.worker !== 'extern');
+  const bots = acts.filter(o => o.worker === 'bot').length;
+  const places = acts.filter(o => o.worker !== 'bot').reduce((a, o) => a + (+o.servers || 1), 0);
+  return `${bots} Bot${bots === 1 ? '' : 's'} · ${places} Personal-Plätze · ${m.objects.length} Objekte`;
+}
+function variantsPanel() {
+  const vs = model.variants;
+  let h = `<h2>🗂 Varianten (Szenario-Manager)</h2>
+    <p class="muted small">Speichere verschiedene Stände des Modells – z. B. „Ist-Zustand“, „Bot in der Fachprüfung“, „+1 Stelle Clearing“ –
+    und vergleiche alle gemeinsam mit denselben Zufallszahlen (${model.settings.trials} Versuche je Variante).</p>
+    <div class="row"><input id="varName" class="wide" placeholder="Name der Variante" value="Variante ${vs.length + 1}"><button id="btnVarSave">💾 Speichern</button></div>`;
+  if (!vs.length) h += '<p class="muted small">Noch keine Varianten gespeichert. Tipp: erst den Ist-Zustand speichern, dann umbauen und erneut speichern.</p>';
+  else h += '<div class="vlist">' + vs.map(v => `<div class="v"><div class="nm"><b>${esc(v.name)}</b><br><span class="muted small">${esc(modelSummary(v.snap))}</span></div>
+      <button data-vload="${v.id}" title="Diese Variante laden">↺ Laden</button><button data-vren="${v.id}" title="Umbenennen">✎</button><button data-vdel="${v.id}" title="Löschen">🗑</button></div>`).join('') + '</div>';
+  h += `<div class="row"><button id="btnVarCmp" class="primary" ${vs.length && !busy ? '' : 'disabled'}>⚖ Aktuellen Stand + ${vs.length} Variante${vs.length === 1 ? '' : 'n'} vergleichen</button></div>
+    <div class="prog" style="${busy ? '' : 'display:none'}"><div id="varBar"></div></div>`;
+  if (varResult) h += variantResultBlock();
+  return h + backButton();
+}
+function variantResultBlock() {
+  const r = varResult, rows = r.rows;
+  const dl = x => x.t.overall['Ø Durchlaufzeit'], cost = x => x.t.overall['Kosten je Fall'].mean;
+  const hasCost = rows.some(x => cost(x) > 0);
+  const best = rows.reduce((a, b) => dl(b).mean < dl(a).mean ? b : a), cheap = hasCost ? rows.reduce((a, b) => cost(b) < cost(a) ? b : a) : null;
+  let h = `<h3>Ergebnis (${r.n} Versuche je Variante, 95 %-KI)</h3>`;
+  h += `<p class="verdict good">🏆 Kürzeste Durchlaufzeit: „${esc(best.name)}“ (Ø ${fmtDur(dl(best).mean)})${cheap ? `<br>💶 Geringste Kosten je Fall: „${esc(cheap.name)}“ (${fmtMoney(cost(cheap))})` : ''}</p>`;
+  const ax = durAxis(Math.max(...rows.map(x => dl(x).hi)));
+  h += hbarChart(rows.map(x => ({ name: x.name, mean: dl(x).mean / ax.d, lo: dl(x).lo / ax.d, hi: dl(x).hi / ax.d })), 'var(--s1)', ax.f);
+  h += `<table><tr><th>Variante</th><th class="n">Ø Durchlaufzeit</th>${hasCost ? '<th class="n">Kosten je Fall</th>' : ''}<th class="n">Erledigt</th></tr>`;
+  for (const x of rows) {
+    const d = x.d, rel = d ? d.mean / (dl(rows[0]).mean || 1) * 100 : 0;
+    h += `<tr class="${x === best ? 'best' : ''}"><td>${esc(x.name)}${x === best ? '<span class="tag">schnellste</span>' : ''}${x === cheap ? '<span class="tag cost">günstigste</span>' : ''}
+      <br><span class="muted small">${esc(modelSummary(x.m))}</span></td>
+      <td class="n">${fmtDur(dl(x).mean)}${d ? `<br><span class="small ${!d.significant ? 'muted' : d.mean < 0 ? 'good' : 'crit'}">${d.mean < 0 ? '▼' : '▲'} ${fmt(Math.abs(rel), 1)} %${d.significant ? '' : ' (n. s.)'}</span>` : '<br><span class="small muted">Basis</span>'}</td>
+      ${hasCost ? `<td class="n">${fmtMoney(cost(x))}</td>` : ''}<td class="n">${fmt(x.t.overall['Durchsatz gesamt'].mean, 0)}</td></tr>`;
+  }
+  h += '</table><p class="muted small">Δ gegenüber dem aktuellen Stand, gepaart gerechnet (gleiche Zufallszahlen). n. s. = nicht signifikant.</p>';
+  if (r.bad.length) h += `<p class="err small">⚠ Nicht gerechnet (Modell unvollständig): ${r.bad.map(esc).join(', ')}</p>`;
+  return h;
+}
+function runVariants() {
+  const entries = [{ name: 'Aktueller Stand', m: snapshot(), current: true }, ...model.variants.map(v => ({ name: v.name, m: v.snap }))];
+  const ok = entries.filter(e => !validate(e.m).length), bad = entries.filter(e => validate(e.m).length).map(e => e.name);
+  if (!ok.length) { alert('Keine rechenbare Variante.'); return; }
+  const n = nTrials();
+  stopSim(true); render();
+  runJobs(ok.map(e => () => trials(e.m, simOptsFor(e.m), n)), 'varBar', res => {
+    varResult = { n, bad, rows: ok.map((e, i) => ({ ...e, t: res[i], d: i && ok[0].current ? pairedDiff(res[0].runs, res[i].runs, dlzOf) : null })) };
+    $('#clock').textContent = `${ok.length} Varianten verglichen`;
+    renderSide();
+  });
+  renderSide();
+}
+function bindVariants(side) {
+  const save_ = $('#btnVarSave');
+  if (save_) save_.onclick = () => {
+    const name = $('#varName').value.trim() || `Variante ${model.variants.length + 1}`;
+    model.variants.push({ id: newId(), name, saved: new Date().toISOString(), snap: snapshot() });
+    varResult = null; save(); renderSide(); setHint(`„${name}“ gespeichert`, true);
+  };
+  side.querySelectorAll('[data-vload]').forEach(b => b.onclick = () => {
+    const v = model.variants.find(x => x.id === b.dataset.vload);
+    if (!confirm(`„${v.name}“ laden? Der aktuelle Stand wird ersetzt – speichere ihn vorher als Variante, wenn du ihn behalten willst.`)) return;
+    const vars = model.variants; model = normalize({ ...clone(v.snap), variants: vars }); sel = null; changed(); fitView();
+    setHint(`„${v.name}“ geladen`, true);
+  });
+  side.querySelectorAll('[data-vren]').forEach(b => b.onclick = () => {
+    const v = model.variants.find(x => x.id === b.dataset.vren), name = prompt('Neuer Name', v.name);
+    if (name && name.trim()) { v.name = name.trim(); if (varResult) varResult = null; save(); renderSide(); }
+  });
+  side.querySelectorAll('[data-vdel]').forEach(b => b.onclick = () => {
+    const v = model.variants.find(x => x.id === b.dataset.vdel);
+    if (!confirm(`Variante „${v.name}“ löschen?`)) return;
+    model.variants = model.variants.filter(x => x !== v); varResult = null; save(); renderSide();
+  });
+  const cmp = $('#btnVarCmp'); if (cmp) cmp.onclick = runVariants;
+  const back = $('#btnBack'); if (back) back.onclick = () => toggleMode(null);
+}
+
+// ---------- Experiment: einen Parameter variieren ----------
+const EXP_PARAMS = {
+  servers: { label: o => o.worker === 'bot' ? 'Bot-Instanzen' : o.worker === 'extern' ? 'Parallele Fälle' : 'Anzahl Plätze', types: ['activity'], cur: o => +o.servers || 1,
+             def: c => [Math.max(1, c - 1), c + 3, 1], prefer: 'min', int: true },
+  time: { label: () => 'Bearbeitungszeit (%)', types: ['activity'], cur: () => 100, def: () => [50, 150, 25], prefer: 'max' },
+  efficiency: { label: () => 'Effizienz des Bots (%)', types: ['activity'], bot: true, cur: o => +o.efficiency || 0, def: () => [0, 90, 15], prefer: 'min' },
+  errorRate: { label: () => 'Fehlerquote des Bots (%)', types: ['activity'], bot: true, cur: o => +o.errorRate || 0, def: () => [0, 40, 5], prefer: 'max' },
+  vol: { label: () => 'Aufkommen (%)', types: ['source'], cur: () => 100, def: () => [70, 150, 10], prefer: 'max' },
+  capacity: { label: () => 'Kapazität', types: ['queue'], cur: o => +o.capacity || 0, def: () => [5, 40, 5], prefer: 'min', int: true },
+};
+function paramsFor(o) {
+  return Object.keys(EXP_PARAMS).filter(k => {
+    const P = EXP_PARAMS[k];
+    if (!P.types.includes(o.type)) return false;
+    if (P.bot) return o.worker === 'bot' && (k !== 'errorRate' || !!errTarget(o));
+    return true;
+  });
+}
+function applyParam(m, id, key, v) {
+  const o = m.objects.find(x => x.id === id);
+  if (key === 'time' || key === 'vol') {
+    const f = key === 'time' ? v / 100 : 100 / Math.max(1e-6, v);
+    for (const k of ['a', 'b', 'c']) if (o.dist[k] != null) o.dist[k] = +(+o.dist[k] * f).toFixed(4);
+  } else o[key] = EXP_PARAMS[key].int ? Math.round(v) : v;
+  return m;
+}
+function expFor(o, key, target) {
+  const P = EXP_PARAMS[key], [from, to, step] = P.def(P.cur(o));
+  return { id: o.id, key, from, to, step, target: target || '' };
+}
+function expValues(e) {
+  const vals = [], step = Math.abs(+e.step) || 1, from = Math.min(+e.from, +e.to), to = Math.max(+e.from, +e.to);
+  for (let v = from; v <= to + 1e-9 && vals.length < 21; v += step) vals.push(+v.toFixed(4));
+  return EXP_PARAMS[e.key].int ? [...new Set(vals.map(Math.round))].filter(v => e.key !== 'servers' || v >= 1) : vals;
+}
+function ensureExp() {
+  if (exp && byId(exp.id) && paramsFor(byId(exp.id)).includes(exp.key)) return exp;
+  let src = lastTrials || lastResults;
+  if (!src && !validate(model).length) src = new Simulation(snapshot(), simOpts()).run();   // schneller Lauf, um den Engpass zu finden
+  const bn = src && bottleneckOf(src);
+  const cands = model.objects.filter(o => paramsFor(o).length);
+  const o = bn && byId(bn.id) && paramsFor(byId(bn.id)).length ? byId(bn.id)
+    : cands.find(o => o.type === 'activity' && o.worker === 'mensch' && !o.clearing) || cands[0];
+  exp = o ? expFor(o, paramsFor(o)[0], exp && exp.target) : null;
+  return exp;
+}
+function experimentPanel() {
+  let h = `<h2>🧪 Experiment: Wert variieren</h2>
+    <p class="muted small">Rechnet für jeden Wert ${model.settings.trials} Versuche mit denselben Zufallszahlen und zeigt, wie sich Durchlaufzeit
+    und Kosten verändern. Beispiel: „Wie viele Plätze braucht ${scKey === 'behoerde' ? 'die Fachprüfung' : 'der Engpass'}, damit ${esc(itemsW())} im Schnitt nach höchstens 24 Stunden erledigt sind?“
+    Mit einem Ziel sucht das Experiment den günstigsten Wert, der es erfüllt.</p>`;
+  const e = ensureExp();
+  if (!e) return h + '<p class="muted">Das Modell hat keine veränderbaren Werte.</p>' + backButton();
+  const o = byId(e.id), P = EXP_PARAMS[e.key], vals = expValues(e);
+  const objs = model.objects.filter(x => paramsFor(x).length);
+  h += field('Objekt', `<select id="expObj">${objs.map(x => `<option value="${x.id}" ${x.id === e.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`);
+  h += field('Wert', `<select id="expParam">${paramsFor(o).map(k => `<option value="${k}" ${k === e.key ? 'selected' : ''}>${esc(EXP_PARAMS[k].label(o))}</option>`).join('')}</select>`);
+  h += field('Von', `<input type="number" step="any" data-exp="from" value="${e.from}">`);
+  h += field('Bis', `<input type="number" step="any" data-exp="to" value="${e.to}">`);
+  h += field('Schrittweite', `<input type="number" step="any" min="0" data-exp="step" value="${e.step}">`);
+  h += `<p class="muted small">${vals.length} Werte: ${vals.map(v => fmt(v, Number.isInteger(v) ? 0 : 1)).join(' · ')} · aktuell ${fmt(P.cur(o))}${vals.length >= 21 ? ' (max. 21)' : ''}</p>`;
+  h += field('Ziel: Ø Durchlaufzeit höchstens … Stunden', `<input type="number" min="0" step="any" data-exp="target" value="${e.target}" placeholder="optional">`);
+  h += `<div class="row"><button id="btnExpRun" class="primary" ${busy || !vals.length ? 'disabled' : ''}>🧪 Experiment starten (${vals.length * nTrials()} Läufe)</button></div>
+    <div class="prog" style="${busy ? '' : 'display:none'}"><div id="expBar"></div></div>`;
+  if (expResult) h += experimentResultBlock();
+  return h + backButton();
+}
+function experimentResultBlock() {
+  const r = expResult, P = EXP_PARAMS[r.key], rows = r.rows;
+  const hasCost = rows.some(x => x.cost > 0), tgt = r.targetUnits;
+  let best = null, rec;
+  const by = (f, dir) => rows.reduce((a, b) => (dir === 'min' ? f(b) < f(a) : f(b) > f(a)) ? b : a);
+  if (tgt) {
+    const ok = rows.filter(x => x.dlz <= tgt);
+    if (ok.length) {
+      best = hasCost ? ok.reduce((a, b) => b.cost < a.cost ? b : a) : ok.reduce((a, b) => (P.prefer === 'min' ? b.v < a.v : b.v > a.v) ? b : a);
+      rec = `<p class="verdict good">✅ Empfehlung: ${esc(r.label)} = <b>${fmt(best.v)}</b> – erfüllt das Ziel (Ø ${fmtDur(best.dlz)} ≤ ${fmtDur(tgt)})${hasCost ? ` mit den geringsten Kosten je Fall (${fmtMoney(best.cost)})` : ''}.</p>`;
+      if (ok.length < rows.length) rec += `<p class="small muted">${ok.length} von ${rows.length} Werten erreichen das Ziel.</p>`;
+    } else {
+      best = by(x => x.dlz, 'min');
+      rec = `<p class="verdict crit">⚠ Kein getesteter Wert erreicht das Ziel von ${fmtDur(tgt)}. Am nächsten: ${fmt(best.v)} (Ø ${fmtDur(best.dlz)}). Bereich erweitern oder einen anderen Engpass angehen.</p>`;
+    }
+  } else {
+    best = by(x => x.dlz, 'min');
+    const cheap = hasCost ? by(x => x.cost, 'min') : null;
+    rec = `<p class="verdict">⏱ Kürzeste Durchlaufzeit bei <b>${fmt(best.v)}</b> (Ø ${fmtDur(best.dlz)}).${cheap ? `<br>💶 Geringste Kosten je Fall bei <b>${fmt(cheap.v)}</b> (${fmtMoney(cheap.cost)}).` : ''}</p>
+      <p class="small muted">Tipp: Mit einem Ziel für die Durchlaufzeit sucht das Experiment den günstigsten Wert, der es erfüllt.</p>`;
+  }
+  let h = `<h3>Ergebnis: ${esc(r.objName)} · ${esc(r.label)}</h3>${rec}`;
+  const xs = rows.map(x => x.v), bi = rows.indexOf(best);
+  const ax = durAxis(Math.max(...rows.map(x => x.hi), tgt || 0));
+  h += lineChart(xs, rows.map(x => x.dlz / ax.d), rows.map(x => x.lo / ax.d), rows.map(x => x.hi / ax.d),
+    { title: 'Ø Durchlaufzeit', color: 'var(--s1)', fmtY: ax.f, target: tgt ? tgt / ax.d : 0, cur: r.cur, xlabel: r.label, best: bi });
+  if (hasCost) h += lineChart(xs, rows.map(x => x.cost), rows.map(x => x.clo), rows.map(x => x.chi),
+    { title: 'Kosten je Fall', color: 'var(--s2)', fmtY: v => fmtMoney(v).replace(',00', ''), cur: r.cur, xlabel: r.label, best: bi });
+  h += `<table><tr><th>${esc(r.label)}</th><th class="n">Ø Durchlaufzeit</th>${hasCost ? '<th class="n">Kosten je Fall</th>' : ''}<th>Engpass</th><th></th></tr>`;
+  for (const x of rows) h += `<tr class="${x === best ? 'best' : ''}"><td class="n"><b>${fmt(x.v)}</b>${x.v === r.cur ? '<br><span class="small muted">aktuell</span>' : ''}</td>
+    <td class="n ${tgt ? (x.dlz <= tgt ? 'good' : 'crit') : ''}">${fmtDur(x.dlz)}</td>${hasCost ? `<td class="n">${fmtMoney(x.cost)}</td>` : ''}
+    <td class="small">${esc(x.bn ? x.bn.name : '–')}</td><td>${x.v === r.cur ? '' : `<button data-apply="${x.v}" title="Diesen Wert ins Modell übernehmen">übernehmen</button>`}</td></tr>`;
+  return h + '</table>';
+}
+function runExperiment() {
+  const e = exp, vals = expValues(e), n = nTrials();
+  if (!checkModel() || !vals.length) return;
+  const o = byId(e.id), P = EXP_PARAMS[e.key];
+  stopSim(true); render();
+  const targetUnits = +e.target > 0 ? +e.target / hoursPerUnit(model.settings.unit) : 0;
+  runJobs(vals.map(v => () => trials(applyParam(snapshot(), e.id, e.key, v), simOptsFor(model), n)), 'expBar', res => {
+    expResult = { key: e.key, label: P.label(o), objName: o.name, cur: P.cur(o), targetUnits,
+      rows: vals.map((v, i) => {
+        const t = res[i], d = t.overall['Ø Durchlaufzeit'], c = t.overall['Kosten je Fall'];
+        return { v, dlz: d.mean, lo: d.lo, hi: d.hi, cost: c.mean, clo: c.lo, chi: c.hi, bn: bottleneckOf(t) };
+      }) };
+    $('#clock').textContent = `Experiment: ${vals.length} Werte × ${n} Versuche`;
+    renderSide();
+  });
+  renderSide();
+}
+function bindExperiment(side) {
+  const objSel = $('#expObj');
+  if (!objSel) return;
+  objSel.onchange = () => { const o = byId(objSel.value); exp = expFor(o, paramsFor(o)[0], exp.target); expResult = null; renderSide(); };
+  $('#expParam').onchange = () => { exp = expFor(byId(exp.id), $('#expParam').value, exp.target); expResult = null; renderSide(); };
+  side.querySelectorAll('[data-exp]').forEach(inp => inp.onchange = () => { exp[inp.dataset.exp] = inp.value === '' ? '' : +inp.value; renderSide(); });
+  $('#btnExpRun').onclick = runExperiment;
+  side.querySelectorAll('[data-apply]').forEach(b => b.onclick = () => {
+    const v = +b.dataset.apply, label = expResult.label, name = expResult.objName;
+    applyParam(model, exp.id, exp.key, v);
+    const keep = exp; changed(); exp = keep;
+    if (exp.key === 'time' || exp.key === 'vol') exp = expFor(byId(exp.id), exp.key, exp.target);
+    renderSide(); setHint(`Übernommen: ${name} · ${label} = ${fmt(v)}`, true);
+  });
+  const back = $('#btnBack'); if (back) back.onclick = () => toggleMode(null);
+}
+
+// ---------- Diagramm: Vorrat im Zeitverlauf ----------
+function queueIds() { return model.objects.filter(o => o.type === 'queue').map(o => o.id); }
+function seriesColor(id) { const i = queueIds().indexOf(id); return `var(--s${(i % 8) + 1})`; }
+function niceMax(v) { if (v <= 5) return 5; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return v; }
+function axisTime(t) {
+  if (calOn()) return `Woche ${fmt(t / WEEK, Number.isInteger(t / WEEK) ? 0 : 1)}`; const day = +model.settings.dayLength; return day > 0 ? `${fmt(t / day, t / day < 10 && t % day ? 1 : 0)} AT` : `${fmt(t, 0)}`; }
+function chartBlock(ids, title) {
+  const src = lastResults; if (!src || !src.series || src.series.t.length < 2) return '';
+  ids = ids.slice(0, 8);
+  const s = src.series, Wc = 360, Hc = 170, padL = 30, padR = ids.length > 1 && ids.length <= 4 ? 104 : 10, padT = 10, padB = 22;
+  const tmax = Math.max(model.settings.duration, s.t[s.t.length - 1]);
+  const warn = +model.settings.stauWarn || 5;
+  const ymax = niceMax(Math.max(warn, ...ids.flatMap(id => s.q[id] || [0])));
+  const x = v => padL + v / tmax * (Wc - padL - padR), y = v => padT + (1 - v / ymax) * (Hc - padT - padB);
+  let g = '';
+  for (const v of [0, ymax / 2, ymax]) g += `<line class="grid" x1="${padL}" x2="${Wc - padR}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${padL - 4}" y="${y(v) + 3}" text-anchor="end">${fmt(v, Number.isInteger(v) ? 0 : 1)}</text>`;
+  if (calOn()) {
+    // Zeiten außerhalb der Dienstzeit hinterlegen
+    const c = model.settings.calendar, bottom = Hc - padB, top = padT;
+    for (let d = 0; d * DAY < tmax; d++) {
+      const spans = c.workDays[d % 7] ? [[d * DAY, d * DAY + c.workStart], [d * DAY + c.workEnd, (d + 1) * DAY]] : [[d * DAY, (d + 1) * DAY]];
+      for (const [a, b] of spans) {
+        const xa = x(Math.min(a, tmax)), xb = x(Math.min(b, tmax));
+        if (xb > xa) g += `<rect x="${xa.toFixed(1)}" y="${top}" width="${(xb - xa).toFixed(2)}" height="${bottom - top}" fill="var(--line)" opacity=".35"/>`;
+      }
+    }
+    const weeks = Math.round(tmax / WEEK), step = Math.max(1, Math.ceil(weeks / 5));
+    for (let w = 0; w * WEEK <= tmax + 1; w += step) g += `<text class="axis" x="${x(w * WEEK)}" y="${Hc - 6}" text-anchor="${w === 0 ? 'start' : w * WEEK >= tmax - 1 ? 'end' : 'middle'}">${w === 0 ? 'Start' : `Wo ${w}`}</text>`;
+  } else
+  for (const v of [0, tmax / 2, tmax]) g += `<text class="axis" x="${x(v)}" y="${Hc - 6}" text-anchor="${v === 0 ? 'start' : v === tmax ? 'end' : 'middle'}">${axisTime(v)}</text>`;
+  g += `<line x1="${padL}" x2="${Wc - padR}" y1="${y(warn)}" y2="${y(warn)}" stroke="var(--warn)" stroke-dasharray="4 3" stroke-width="1"/>`;
+  const ends = [];
+  for (const id of ids) {
+    const vals = s.q[id] || [];
+    const pts = vals.map((v, i) => `${x(s.t[i]).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    g += `<polyline points="${pts}" fill="none" stroke="${seriesColor(id)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (vals.length) ends.push({ id, y: y(vals[vals.length - 1]), x: x(s.t[vals.length - 1]) });
+  }
+  if (padR > 10) {   // direkte Beschriftung am Linienende, Überlappungen auseinanderschieben
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 12) ends[i].y = ends[i - 1].y + 12;
+    for (const e of ends) g += `<circle cx="${e.x}" cy="${e.y}" r="0"/><text class="axis" style="fill:var(--text)" x="${Wc - padR + 6}" y="${e.y + 3}">${esc(shortName(byId(e.id).name))}</text>`;
+  }
+  g += `<g class="cross" style="display:none"><line y1="${padT}" y2="${Hc - padB}" stroke="var(--muted)" stroke-width="1"/></g>
+        <rect class="hit" x="${padL}" y="${padT}" width="${Wc - padL - padR}" height="${Hc - padT - padB}" fill="transparent"/>`;
+  const legend = `<div class="legend">${ids.length > 1 ? ids.map(id => `<span><i class="sw" style="background:${seriesColor(id)}"></i>${esc(byId(id).name)}</span>`).join('') : ''}
+    <span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--warn) 0 4px,transparent 4px 7px)"></i>Stau-Warnung ab ${warn}</span>
+    ${calOn() ? '<span><i class="sw" style="height:10px;background:var(--line);opacity:.6"></i>außerhalb der Dienstzeit</span>' : ''}</div>`;
+  return `<h3>${esc(title)}</h3><div class="chart" data-ids="${ids.join(',')}" data-tmax="${tmax}" data-pl="${padL}" data-pr="${padR}" data-w="${Wc}">
+    <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="${esc(title)}">${g}</svg><div class="tip"></div></div>${legend}
+    <p class="muted small">Anzahl wartender ${esc(itemsW())} je ${scKey === 'behoerde' ? 'Korb' : 'Warteschlange'} (Lauf mit Startwert ${model.settings.seed}).</p>`;
+}
+function shortName(n) { return n.length > 16 ? n.slice(0, 15) + '…' : n; }
+function bindChart(div) {
+  const s = lastResults && lastResults.series; if (!s) return;
+  const svgEl = div.querySelector('svg'), tip = div.querySelector('.tip'), cross = div.querySelector('.cross'), line = cross.querySelector('line');
+  const ids = div.dataset.ids.split(','), tmax = +div.dataset.tmax, pl = +div.dataset.pl, pr = +div.dataset.pr, Wc = +div.dataset.w;
+  const show = e => {
+    const r = svgEl.getBoundingClientRect(), sx = (e.clientX - r.left) / r.width * Wc;
+    const t = Math.max(0, Math.min(tmax, (sx - pl) / (Wc - pl - pr) * tmax));
+    let i = 0; while (i < s.t.length - 1 && s.t[i + 1] <= t) i++;
+    const xx = pl + s.t[i] / tmax * (Wc - pl - pr);
+    line.setAttribute('x1', xx); line.setAttribute('x2', xx); cross.style.display = '';
+    tip.innerHTML = `<b>${fmtClock(s.t[i])}</b><br>` + ids.map(id => `<i class="sw" style="background:${seriesColor(id)}"></i>${esc(byId(id).name)}: <b>${s.q[id][i] ?? '–'}</b>`).join('<br>');
+    tip.style.display = 'block';
+    const px = (xx / Wc) * r.width;
+    tip.style.left = Math.min(px + 10, r.width - tip.offsetWidth) + 'px'; tip.style.top = '4px';
+  };
+  const hide = () => { tip.style.display = 'none'; cross.style.display = 'none'; };
+  svgEl.addEventListener('pointermove', show); svgEl.addEventListener('pointerdown', show);
+  svgEl.addEventListener('pointerleave', hide);
+}
+
+// ---------- Simulation steuern ----------
+function checkModel() {
+  const errs = validate(model);
+  if (errs.length) { alert('Das Modell ist noch nicht vollständig:\n\n' + errs.join('\n')); return false; }
+  return true;
+}
+function startSim() {
+  if (!checkModel()) return false;
+  lastTrials = null; liveSwapped = false;
+  sim = new Simulation(model, simOpts({
+    record: true,
+    onMove: (from, to) => { if (playing && moving.length < 150) moving.push({ from, to, start: performance.now() }); },
+  }));
+  return true;
+}
+function stopSim(clear) {
+  playing = false; $('#btnPlay').textContent = '▶ Start'; $('#btnPlay').classList.add('primary');
+  if (clear) {
+    sim = null; lastResults = null; lastTrials = null; liveSwapped = false;
+    moving.length = 0; gDots.innerHTML = ''; $('#clock').textContent = `bereit · v${APP_VERSION}`;
+    for (const p of gNodes.querySelectorAll('.pile')) p.innerHTML = '';
+  }
+}
+function togglePlay() {
+  if (playing) { stopSim(false); lastResults = sim.results(); renderSide(); return; }
+  if (!sim || sim.done) { if (!startSim()) return; }
+  playing = true; lastFrame = performance.now(); $('#btnPlay').textContent = '⏸ Pause';
+  requestAnimationFrame(frame);
+}
+let lastPanel = 0;
+function frame(now) {
+  if (!playing) return;
+  const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
+  const rate = model.settings.duration / 60 * Math.pow(10, (+$('#speed').value - 50) / 25); // ganze Laufzeit in ~60 s bei Mitte
+  const finished = sim.runUntil(sim.t + dt * rate);
+  $('#clock').textContent = fmtClock(sim.t);
+  renderLive(); renderDots(now);
+  if (finished) { stopSim(false); lastResults = sim.results(); renderSide(); $('#clock').textContent = 'fertig · ' + fmtClock(sim.t); return; }
+  if (now - lastPanel > 700 && !$('#side').contains(document.activeElement)) { lastPanel = now; lastResults = sim.results(); renderSide(); }
+  requestAnimationFrame(frame);
+}
+
+$('#btnPlay').onclick = togglePlay;
+$('#btnReset').onclick = () => { stopSim(true); render(); renderSide(); };
+$('#btnFast').onclick = () => {
+  stopSim(false);
+  if (!sim || sim.done) { if (!startSim()) return; }
+  moving.length = 0; gDots.innerHTML = '';
+  sim.onMove = null; sim.runUntil(Infinity); lastResults = sim.results(); lastTrials = null;
+  $('#clock').textContent = 'fertig · ' + fmtClock(sim.t);
+  render(); renderSide();
+};
+$('#btnTrials').onclick = () => {
+  if (!checkModel()) return;
+  stopSim(true);
+  const n = Math.max(2, Math.min(200, Math.round(model.settings.trials || 10)));
+  $('#clock').textContent = 'rechne …';
+  setTimeout(() => {
+    lastTrials = trials(model, simOpts(), n);
+    lastResults = new Simulation(model, simOpts({ record: true })).run(); // für das Zeitverlaufsdiagramm
+    $('#clock').textContent = `${n} Versuche fertig`;
+    sel = null; render(); renderSide();
+  }, 20);
+};
+$('#btnPotential').onclick = runPotential;
+$('#btnVariants').onclick = () => toggleMode('variants');
+$('#btnExp').onclick = () => toggleMode('experiment');
+
+// ---------- Datei ----------
+$('#fileMenu').onchange = e => {
+  const v = e.target.value; e.target.value = '';
+  if (v === 'new' && confirm('Aktuelles Modell verwerfen? Gespeicherte Varianten bleiben erhalten.')) { model = normalize({ settings: model.settings, objects: [], links: [], variants: model.variants }); sel = null; changed(); }
+  if (v === 'example' && confirm(`Beispiel „${sc().label}“ laden? Das aktuelle Modell wird ersetzt, gespeicherte Varianten bleiben erhalten.`)) { model = normalize({ ...sc().example(), variants: model.variants }); sel = null; changed(); fitView(); }
+  if (v === 'export') {
+    const data = JSON.stringify({ ...model, scenario: scKey }, null, 2);
+    const file = new File([data], `modell-${scKey}.json`, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'FlussSim-Modell' }).catch(() => {}); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = file.name; a.click(); URL.revokeObjectURL(a.href);
+  }
+  if (v === 'import') $('#fileIn').click();
+};
+$('#fileIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const m = JSON.parse(await f.text());
+    if (!Array.isArray(m.objects) || !Array.isArray(m.links)) throw new Error('Kein gültiges Modell');
+    if (m.scenario && SC[m.scenario] && m.scenario !== scKey) { save(); scKey = m.scenario; localStorage.setItem(SC_STORE, scKey); buildHeader(); }
+    delete m.scenario;
+    model = normalize(m); sel = null; changed(); fitView();
+  } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
+  e.target.value = '';
+};
+
+function fitView() {
+  if (!model.objects.length) { view = { x: 0, y: 0, k: 1 }; applyView(); return; }
+  const r = svg.getBoundingClientRect();
+  const xs = model.objects.map(o => o.x), ys = model.objects.map(o => o.y);
+  const minX = Math.min(...xs) - 20, minY = Math.min(...ys) - (model.objects.some(o => o.type === 'queue') ? 90 : 30);
+  const maxX = Math.max(...xs) + W + 20, maxY = Math.max(...ys) + H + 20;
+  const k = Math.min(1.4, Math.max(0.25, Math.min(r.width / (maxX - minX), r.height / (maxY - minY))));
+  view = { k, x: (r.width - (maxX - minX) * k) / 2 - minX * k, y: (r.height - (maxY - minY) * k) / 2 - minY * k };
+  applyView();
+}
+
+load(); buildHeader(); setHint(); render(); renderSide(); requestAnimationFrame(fitView);
+// Updates: Service Worker ohne HTTP-Cache prüfen; kommt eine neue Version, Seite einmal neu laden
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; save(); location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
