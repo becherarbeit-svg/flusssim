@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FlussSim – Prozesssimulation</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#fff; --text:#1f2328; --muted:#6b7280; --line:#d0d4da; --accent:#2563eb;
+          --src:#16a34a; --q:#d97706; --act:#2563eb; --sink:#7c3aed; --busy:#22c55e; --blocked:#ef4444; --idle:#cbd5e1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --panel:#1b1f24; --text:#e6e8eb; --muted:#9aa3ad; --line:#353b43; --idle:#475569; }
+  }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; font-family:system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  .grp { display:flex; gap:4px; align-items:center; padding-right:8px; border-right:1px solid var(--line); }
+  .grp:last-child { border:none; }
+  button, select, input { font:inherit; color:var(--text); }
+  button { background:var(--bg); border:1px solid var(--line); border-radius:7px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
+  button:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  #clock { font-variant-numeric:tabular-nums; min-width:110px; color:var(--muted); }
+  main { flex:1; display:flex; min-height:0; }
+  #canvasWrap { flex:1; position:relative; min-width:0; }
+  svg#canvas { width:100%; height:100%; display:block; touch-action:none; user-select:none;
+               background-image:radial-gradient(var(--line) 1px, transparent 1px); background-size:20px 20px; }
+  aside { width:340px; background:var(--panel); border-left:1px solid var(--line); overflow:auto; padding:12px; }
+  aside h2 { font-size:15px; margin:4px 0 10px; }
+  aside h3 { font-size:13px; margin:16px 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  label.f { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0; }
+  label.f input, label.f select { width:150px; padding:5px 6px; border:1px solid var(--line); border-radius:6px; background:var(--bg); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { padding:4px 4px; border-bottom:1px solid var(--line); text-align:left; }
+  td.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .muted { color:var(--muted); }
+  .err { color:var(--blocked); }
+  .hint { position:absolute; left:10px; bottom:10px; background:var(--panel); border:1px solid var(--line); border-radius:8px;
+          padding:6px 10px; color:var(--muted); font-size:12px; pointer-events:none; max-width:calc(100% - 20px); }
+  .node rect { stroke-width:2; }
+  .node text { fill:var(--text); font-size:12px; pointer-events:none; }
+  .node .title { font-weight:600; }
+  .node.sel rect.body { stroke-dasharray:5 3; stroke-width:3; }
+  .link { stroke:var(--muted); stroke-width:2; fill:none; }
+  .link.sel { stroke:var(--accent); stroke-width:3; }
+  .linkhit { stroke:transparent; stroke-width:14; fill:none; cursor:pointer; }
+  .lbl { fill:var(--muted); font-size:11px; }
+  .bar { display:flex; height:10px; border-radius:4px; overflow:hidden; background:var(--idle); width:120px; }
+  @media (max-width: 760px) {
+    main { flex-direction:column; }
+    aside { width:auto; height:42%; border-left:none; border-top:1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>FlussSim</h1>
+  <div class="grp">
+    <button data-add="source" title="Eingang hinzufügen">＋ Eingang</button>
+    <button data-add="queue" title="Warteschlange hinzufügen">＋ Warteschlange</button>
+    <button data-add="activity" title="Arbeitsplatz hinzufügen">＋ Arbeitsplatz</button>
+    <button data-add="sink" title="Ausgang hinzufügen">＋ Ausgang</button>
+  </div>
+  <div class="grp">
+    <button id="btnLink" title="Zwei Objekte nacheinander antippen, um sie zu verbinden">↗ Verbinden</button>
+    <button id="btnDel" title="Auswahl löschen (Entf)">🗑</button>
+  </div>
+  <div class="grp">
+    <button id="btnPlay" class="primary">▶ Start</button>
+    <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
+    <input id="speed" type="range" min="0" max="100" value="60" title="Geschwindigkeit" style="width:90px">
+    <span id="clock">t = 0</span>
+  </div>
+  <div class="grp">
+    <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
+    <button id="btnTrials" title="Mehrere Durchläufe mit verschiedenen Zufallszahlen">🎲 Versuche</button>
+  </div>
+  <div class="grp">
+    <select id="fileMenu">
+      <option value="">Datei …</option>
+      <option value="new">Neues Modell</option>
+      <option value="example">Beispiel: Arztpraxis</option>
+      <option value="example2">Beispiel: Fertigungslinie</option>
+      <option value="export">Exportieren (JSON)</option>
+      <option value="import">Importieren (JSON)</option>
+    </select>
+    <input type="file" id="fileIn" accept=".json,application/json" hidden>
+  </div>
+</header>
+<main>
+  <div id="canvasWrap">
+    <svg id="canvas">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/>
+        </marker>
+      </defs>
+      <g id="world"><g id="links"></g><g id="nodes"></g><g id="dots"></g></g>
+    </svg>
+    <div class="hint" id="hint">Objekte ziehen zum Verschieben · Hintergrund ziehen zum Schwenken · Mausrad zum Zoomen</div>
+  </div>
+  <aside id="side"></aside>
+</main>
+
+<script src="engine.js"></script>
+<script>
+'use strict';
+const { Simulation, DISTS, describeDist, validate, trials } = SimEngine;
+const $ = s => document.querySelector(s);
+const svg = $('#canvas'), world = $('#world'), gLinks = $('#links'), gNodes = $('#nodes'), gDots = $('#dots');
+const NS = 'http://www.w3.org/2000/svg';
+const W = 150, H = 66;
+const TYPES = {
+  source:   { label: 'Eingang',       color: 'var(--src)',  icon: '⇥' },
+  queue:    { label: 'Warteschlange', color: 'var(--q)',    icon: '☰' },
+  activity: { label: 'Arbeitsplatz',  color: 'var(--act)',  icon: '⚙' },
+  sink:     { label: 'Ausgang',       color: 'var(--sink)', icon: '⇤' },
+};
+const ROUTING = { erste: 'Erster freier Nachfolger', reihum: 'Reihum', prozent: 'Prozentual' };
+const STORE = 'flusssim-modell';
+
+// ---------- Modell ----------
+let model, sel = null, linkMode = false, linkFrom = null;
+let view = { x: 0, y: 0, k: 1 };
+let sim = null, playing = false, lastFrame = 0, lastResults = null, lastTrials = null;
+const moving = [];
+
+function examples(which) {
+  if (which === 'example2') return {
+    settings: { duration: 2400, warmup: 240, unit: 'Minuten', seed: 1, trials: 10 },
+    objects: [
+      { id: 'n1', type: 'source', name: 'Rohteile', x: 40, y: 200, dist: { type: 'fest', a: 6 }, routing: 'erste' },
+      { id: 'n2', type: 'queue', name: 'Puffer 1', x: 220, y: 200, capacity: 0, routing: 'erste' },
+      { id: 'n3', type: 'activity', name: 'Drehen', x: 400, y: 200, servers: 1, dist: { type: 'normal', a: 5, b: 1 }, routing: 'erste' },
+      { id: 'n4', type: 'queue', name: 'Puffer 2', x: 580, y: 200, capacity: 3, routing: 'erste' },
+      { id: 'n5', type: 'activity', name: 'Fräsen', x: 760, y: 120, servers: 1, dist: { type: 'dreieck', a: 7, b: 10, c: 14 }, routing: 'erste' },
+      { id: 'n6', type: 'activity', name: 'Fräsen 2', x: 760, y: 280, servers: 1, dist: { type: 'dreieck', a: 7, b: 10, c: 14 }, routing: 'erste' },
+      { id: 'n7', type: 'sink', name: 'Lager', x: 940, y: 200, routing: 'erste' },
+    ],
+    links: [{ from: 'n1', to: 'n2' }, { from: 'n2', to: 'n3' }, { from: 'n3', to: 'n4' }, { from: 'n4', to: 'n5' },
+            { from: 'n4', to: 'n6' }, { from: 'n5', to: 'n7' }, { from: 'n6', to: 'n7' }].map(l => ({ ...l, weight: 50 })),
+  };
+  return {
+    settings: { duration: 480, warmup: 0, unit: 'Minuten', seed: 1, trials: 10 },
+    objects: [
+      { id: 'n1', type: 'source', name: 'Patienten', x: 40, y: 180, dist: { type: 'exp', a: 5 }, routing: 'erste' },
+      { id: 'n2', type: 'queue', name: 'Empfang', x: 210, y: 180, capacity: 0, routing: 'erste' },
+      { id: 'n3', type: 'activity', name: 'Anmeldung', x: 380, y: 180, servers: 1, dist: { type: 'dreieck', a: 2, b: 3, c: 5 }, routing: 'erste' },
+      { id: 'n4', type: 'queue', name: 'Wartezimmer', x: 550, y: 180, capacity: 15, routing: 'erste' },
+      { id: 'n5', type: 'activity', name: 'Behandlung', x: 720, y: 180, servers: 2, dist: { type: 'normal', a: 8, b: 2 }, routing: 'prozent' },
+      { id: 'n6', type: 'queue', name: 'Labor-Warten', x: 720, y: 340, capacity: 0, routing: 'erste' },
+      { id: 'n7', type: 'activity', name: 'Labor', x: 900, y: 340, servers: 1, dist: { type: 'gleich', a: 4, b: 8 }, routing: 'erste' },
+      { id: 'n8', type: 'sink', name: 'Fertig', x: 900, y: 180, routing: 'erste' },
+    ],
+    links: [
+      { from: 'n1', to: 'n2', weight: 100 }, { from: 'n2', to: 'n3', weight: 100 }, { from: 'n3', to: 'n4', weight: 100 },
+      { from: 'n4', to: 'n5', weight: 100 }, { from: 'n5', to: 'n8', weight: 80 }, { from: 'n5', to: 'n6', weight: 20 },
+      { from: 'n6', to: 'n7', weight: 100 }, { from: 'n7', to: 'n8', weight: 100 },
+    ],
+  };
+}
+function emptyModel() { return { settings: { duration: 480, warmup: 0, unit: 'Minuten', seed: 1, trials: 10 }, objects: [], links: [] }; }
+
+function save() { localStorage.setItem(STORE, JSON.stringify(model)); }
+function load() {
+  try { model = JSON.parse(localStorage.getItem(STORE)); } catch { model = null; }
+  if (!model || !model.objects) model = examples();
+}
+const byId = id => model.objects.find(o => o.id === id);
+const newId = () => 'n' + Math.random().toString(36).slice(2, 8);
+const fmt = (v, d = 2) => typeof v !== 'number' ? v : Number.isInteger(v) ? v.toLocaleString('de-DE') :
+  v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function addObject(type) {
+  const r = svg.getBoundingClientRect();
+  const n = model.objects.filter(o => o.type === type).length + 1;
+  const o = { id: newId(), type, name: `${TYPES[type].label} ${n}`, routing: 'erste',
+    x: Math.round(((r.width / 2) - view.x) / view.k - W / 2 + (Math.random() * 60 - 30)),
+    y: Math.round(((r.height / 2) - view.y) / view.k - H / 2 + (Math.random() * 60 - 30)) };
+  if (type === 'source') o.dist = { type: 'exp', a: 5 };
+  if (type === 'activity') { o.servers = 1; o.dist = { type: 'fest', a: 4 }; }
+  if (type === 'queue') o.capacity = 0;
+  model.objects.push(o); sel = { kind: 'node', id: o.id };
+  changed();
+}
+
+function deleteSelection() {
+  if (!sel) return;
+  if (sel.kind === 'node') {
+    model.objects = model.objects.filter(o => o.id !== sel.id);
+    model.links = model.links.filter(l => l.from !== sel.id && l.to !== sel.id);
+  } else model.links.splice(sel.idx, 1);
+  sel = null; changed();
+}
+
+function changed() { stopSim(true); save(); render(); renderSide(); }
+
+// ---------- Zeichnen ----------
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e); return e;
+}
+function applyView() { world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`); }
+
+function edgePoint(o, tx, ty) {
+  const cx = o.x + W / 2, cy = o.y + H / 2, dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const s = Math.min(Math.abs((W / 2 + 4) / (dx || 1e-9)), Math.abs((H / 2 + 4) / (dy || 1e-9)));
+  return [cx + dx * s, cy + dy * s];
+}
+function linkGeom(l) {
+  const a = byId(l.from), b = byId(l.to);
+  const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
+  return { x1, y1, x2, y2 };
+}
+
+function render() {
+  gLinks.innerHTML = ''; gNodes.innerHTML = '';
+  model.links.forEach((l, i) => {
+    if (!byId(l.from) || !byId(l.to)) return;
+    const g = linkGeom(l), d = `M${g.x1},${g.y1} L${g.x2},${g.y2}`;
+    const isSel = sel && sel.kind === 'link' && sel.idx === i;
+    el('path', { d, class: 'link' + (isSel ? ' sel' : ''), 'marker-end': 'url(#arrow)' }, gLinks);
+    const hit = el('path', { d, class: 'linkhit' }, gLinks);
+    hit.addEventListener('pointerdown', e => { e.stopPropagation(); sel = { kind: 'link', idx: i }; render(); renderSide(); });
+    if (byId(l.from).routing === 'prozent') {
+      const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.4 + 4, y: g.y1 + (g.y2 - g.y1) * 0.4 - 5, class: 'lbl' }, gLinks);
+      t.textContent = (+l.weight || 0) + ' %';
+    }
+  });
+  for (const o of model.objects) {
+    const T = TYPES[o.type];
+    const g = el('g', { class: 'node' + (sel && sel.kind === 'node' && sel.id === o.id ? ' sel' : '') + (linkFrom === o.id ? ' sel' : ''),
+      transform: `translate(${o.x},${o.y})`, 'data-id': o.id, style: 'cursor:grab' }, gNodes);
+    el('rect', { class: 'body', width: W, height: H, rx: o.type === 'queue' ? 4 : 12, fill: 'var(--panel)', stroke: T.color }, g);
+    el('rect', { width: 6, height: H, rx: 3, fill: T.color, stroke: 'none' }, g);
+    const t1 = el('text', { x: 14, y: 18, class: 'title' }, g); t1.textContent = `${T.icon} ${o.name}`.slice(0, 20);
+    const t2 = el('text', { x: 14, y: 34, class: 'lbl' }, g);
+    t2.textContent = o.type === 'source' ? 'alle ' + describeDist(o.dist)
+      : o.type === 'activity' ? `${o.servers}× ${describeDist(o.dist)}`
+      : o.type === 'queue' ? 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞') : 'Ende';
+    el('g', { class: 'live', transform: 'translate(14,44)' }, g);
+    g.addEventListener('pointerdown', e => nodeDown(e, o));
+  }
+  renderLive();
+}
+
+// Live-Anzeige während der Simulation
+function renderLive() {
+  for (const g of gNodes.children) {
+    const live = g.querySelector('.live'); live.innerHTML = '';
+    if (!sim) continue;
+    const n = sim.nodes[g.dataset.id]; if (!n) continue;
+    const txt = s => { const t = el('text', { x: 0, y: 12, class: 'lbl' }, live); t.textContent = s; };
+    if (n.type === 'queue') {
+      const k = Math.min(n.items.length, 12);
+      for (let i = 0; i < k; i++) el('circle', { cx: 4 + i * 8, cy: 6, r: 3.2, fill: 'var(--q)' }, live);
+      const t = el('text', { x: W - 34, y: 10, class: 'title', 'text-anchor': 'end' }, live); t.textContent = n.items.length;
+    } else if (n.type === 'activity') {
+      for (let i = 0; i < Math.min(n.servers, 10); i++) {
+        const fill = i < n.working ? 'var(--busy)' : i < n.working + n.blocked.length ? 'var(--blocked)' : 'var(--idle)';
+        el('rect', { x: i * 11, y: 1, width: 9, height: 10, rx: 2, fill }, live);
+      }
+      const t = el('text', { x: W - 34, y: 10, class: 'lbl', 'text-anchor': 'end' }, live); t.textContent = '✓ ' + n.done;
+    } else if (n.type === 'source') txt(`${n.created} erzeugt` + (n.lost ? ` · ${n.lost} abgew.` : ''));
+    else if (n.type === 'sink') txt(`${n.count} fertig`);
+  }
+}
+
+function renderDots(now) {
+  gDots.innerHTML = '';
+  for (let i = moving.length - 1; i >= 0; i--) {
+    const m = moving[i], p = (now - m.start) / 350;
+    if (p >= 1) { moving.splice(i, 1); continue; }
+    const a = byId(m.from), b = byId(m.to); if (!a || !b) continue;
+    const x = a.x + W / 2 + (b.x - a.x) * p, y = a.y + H / 2 + (b.y - a.y) * p;
+    el('circle', { cx: x, cy: y, r: 5, fill: TYPES[a.type].color, stroke: 'var(--panel)', 'stroke-width': 1.5 }, gDots);
+  }
+}
+
+// ---------- Interaktion ----------
+let drag = null;
+function toWorld(e) { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.k, (e.clientY - r.top - view.y) / view.k]; }
+
+function nodeDown(e, o) {
+  e.stopPropagation();
+  if (linkMode) {
+    if (!linkFrom) { linkFrom = o.id; setHint('Jetzt das Ziel antippen'); }
+    else if (linkFrom !== o.id) {
+      if (o.type === 'source') { setHint('Ein Eingang kann kein Ziel sein.'); }
+      else if (byId(linkFrom).type === 'sink') { setHint('Ein Ausgang hat keine Nachfolger.'); }
+      else if (!model.links.some(l => l.from === linkFrom && l.to === o.id)) {
+        model.links.push({ from: linkFrom, to: o.id, weight: 100 });
+        sel = { kind: 'node', id: linkFrom };
+        setHint('Verbunden. Nächstes Startobjekt antippen oder „Verbinden“ beenden.');
+      }
+      linkFrom = null; changed(); return;
+    }
+    render(); return;
+  }
+  sel = { kind: 'node', id: o.id };
+  const [wx, wy] = toWorld(e);
+  drag = { type: 'node', o, dx: wx - o.x, dy: wy - o.y, moved: false };
+  svg.setPointerCapture(e.pointerId);
+  render(); renderSide();
+}
+
+svg.addEventListener('pointerdown', e => {
+  if (linkMode) { linkFrom = null; render(); }
+  if (sel) { sel = null; render(); renderSide(); }
+  drag = { type: 'pan', sx: e.clientX - view.x, sy: e.clientY - view.y };
+  svg.setPointerCapture(e.pointerId);
+});
+svg.addEventListener('pointermove', e => {
+  if (!drag) return;
+  if (drag.type === 'pan') { view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView(); return; }
+  const [wx, wy] = toWorld(e);
+  drag.o.x = Math.round((wx - drag.dx) / 10) * 10; drag.o.y = Math.round((wy - drag.dy) / 10) * 10;
+  drag.moved = true; render();
+});
+svg.addEventListener('pointerup', () => { if (drag && drag.moved) save(); drag = null; });
+svg.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  const k = Math.min(3, Math.max(0.25, view.k * Math.exp(-e.deltaY * 0.0015)));
+  view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k; applyView();
+}, { passive: false });
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, select, textarea')) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') deleteSelection();
+  if (e.key === ' ') { e.preventDefault(); togglePlay(); }
+  if (e.key === 'Escape') { linkMode = false; linkFrom = null; $('#btnLink').classList.remove('on'); setHint(); render(); }
+});
+
+function setHint(s) { $('#hint').textContent = s || 'Objekte ziehen zum Verschieben · Hintergrund ziehen zum Schwenken · Mausrad zum Zoomen'; }
+
+document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addObject(b.dataset.add));
+$('#btnDel').onclick = deleteSelection;
+$('#btnLink').onclick = () => {
+  linkMode = !linkMode; linkFrom = null;
+  $('#btnLink').classList.toggle('on', linkMode);
+  setHint(linkMode ? 'Verbinden: erst Start-, dann Zielobjekt antippen (Esc beendet)' : '');
+  render();
+};
+
+// ---------- Eigenschaften-Panel ----------
+function field(label, input) { return `<label class="f"><span>${label}</span>${input}</label>`; }
+function num(key, val, attrs = '') { return `<input type="number" step="any" data-k="${key}" value="${esc(val ?? '')}" ${attrs}>`; }
+
+function distEditor(d) {
+  let h = field('Verteilung', `<select data-k="dist.type">${Object.entries(DISTS).map(([k, v]) =>
+    `<option value="${k}" ${k === d.type ? 'selected' : ''}>${v.label}</option>`).join('')}</select>`);
+  DISTS[d.type].params.forEach((p, i) => { const k = 'abc'[i]; h += field(p, num('dist.' + k, d[k] ?? 0, 'min="0"')); });
+  return h;
+}
+
+function renderSide() {
+  const side = $('#side');
+  const u = esc(model.settings.unit || 'Minuten');
+  let h = '';
+  if (sel && sel.kind === 'node' && byId(sel.id)) {
+    const o = byId(sel.id), T = TYPES[o.type];
+    h += `<h2 style="color:${T.color}">${T.icon} ${T.label}</h2>`;
+    h += field('Name', `<input data-k="name" value="${esc(o.name)}">`);
+    if (o.type === 'source') {
+      h += `<h3>Zeit zwischen Ankünften (${u})</h3>` + distEditor(o.dist);
+      h += field('Stück je Ankunft', num('batch', o.batch || 1, 'min="1" step="1"'));
+      h += field('Max. Anzahl (0 = ∞)', num('limit', o.limit || 0, 'min="0" step="1"'));
+    }
+    if (o.type === 'queue') h += field('Kapazität (0 = ∞)', num('capacity', o.capacity || 0, 'min="0" step="1"'));
+    if (o.type === 'activity') {
+      h += field('Anzahl paralleler Plätze', num('servers', o.servers, 'min="1" step="1"'));
+      h += `<h3>Bearbeitungszeit (${u})</h3>` + distEditor(o.dist);
+    }
+    if (o.type !== 'sink') {
+      h += '<h3>Weiterleitung</h3>';
+      h += field('Regel', `<select data-k="routing">${Object.entries(ROUTING).map(([k, v]) =>
+        `<option value="${k}" ${k === o.routing ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
+      const outs = model.links.map((l, i) => ({ l, i })).filter(x => x.l.from === o.id);
+      if (!outs.length) h += '<p class="err">Noch keine ausgehende Verbindung.</p>';
+      for (const { l, i } of outs) {
+        h += o.routing === 'prozent'
+          ? field('→ ' + esc(byId(l.to).name) + ' (%)', `<input type="number" min="0" data-link="${i}" value="${+l.weight || 0}">`)
+          : `<p class="muted">→ ${esc(byId(l.to).name)}</p>`;
+      }
+      if (o.routing === 'prozent' && outs.length) {
+        const s = outs.reduce((a, x) => a + (+x.l.weight || 0), 0);
+        if (s !== 100) h += `<p class="muted">Summe ${s} % – wird anteilig verwendet.</p>`;
+      }
+    }
+    h += '<p><button id="sideDel">Objekt löschen</button></p>';
+    h += resultsFor(o.id);
+  } else if (sel && sel.kind === 'link') {
+    const l = model.links[sel.idx];
+    h += `<h2>Verbindung</h2><p>${esc(byId(l.from).name)} → ${esc(byId(l.to).name)}</p><p><button id="sideDel">Verbindung löschen</button></p>`;
+  } else {
+    const s = model.settings;
+    h += '<h2>Simulation</h2>';
+    h += field('Laufzeit', `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
+    h += field('Aufwärmphase', `<input type="number" min="0" data-s="warmup" value="${s.warmup}">`);
+    h += field('Zeiteinheit', `<input data-s="unit" value="${u}">`);
+    h += field('Zufalls-Startwert', `<input type="number" step="1" data-s="seed" value="${s.seed}">`);
+    h += field('Anzahl Versuche', `<input type="number" min="2" max="200" step="1" data-s="trials" value="${s.trials}">`);
+    const errs = validate(model);
+    if (errs.length) h += '<h3>Modellprüfung</h3>' + errs.map(e => `<p class="err">⚠ ${esc(e)}</p>`).join('');
+    h += overallResults();
+    if (!lastResults && !lastTrials) h += `<h3>So geht's</h3><p class="muted">1. Objekte über die Leiste oben hinzufügen.<br>
+      2. Mit „Verbinden“ den Fluss festlegen: Eingang → Warteschlange → Arbeitsplatz → Ausgang.<br>
+      3. Objekt antippen, um Zeiten und Regeln einzustellen.<br>
+      4. ▶ Start für die Animation, ⏩ für das Ergebnis, 🎲 für mehrere Versuche mit Konfidenzintervall.</p>`;
+  }
+  side.innerHTML = h;
+
+  side.querySelectorAll('[data-k]').forEach(inp => inp.onchange = () => {
+    const o = byId(sel.id), path = inp.dataset.k.split('.');
+    let v = inp.value; if (inp.type === 'number') v = +v;
+    if (path.length === 2) { o[path[0]][path[1]] = v; if (path[1] === 'type') fillDistDefaults(o.dist); }
+    else o[path[0]] = v;
+    changed();
+  });
+  side.querySelectorAll('[data-link]').forEach(inp => inp.onchange = () => { model.links[+inp.dataset.link].weight = +inp.value; changed(); });
+  side.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => {
+    model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value; changed();
+  });
+  const d = $('#sideDel'); if (d) d.onclick = deleteSelection;
+}
+
+function fillDistDefaults(d) {
+  const m = +d.a || 5;
+  if (d.type === 'gleich') { d.a = Math.max(0, m * 0.5); d.b = m * 1.5; }
+  if (d.type === 'normal') { d.a = m; d.b = +(m * 0.2).toFixed(2); }
+  if (d.type === 'dreieck') { d.a = +(m * 0.6).toFixed(2); d.b = m; d.c = +(m * 1.6).toFixed(2); }
+}
+
+// ---------- Ergebnisse ----------
+function valCell(v) {
+  if (v && typeof v === 'object') return `<td class="n">${fmt(v.mean)}<br><span class="muted">${fmt(v.lo)} – ${fmt(v.hi)}</span></td>`;
+  return `<td class="n">${fmt(v)}</td>`;
+}
+function resultsFor(id) {
+  const src = lastTrials || lastResults; if (!src || !src.objects[id]) return '';
+  const r = src.objects[id];
+  let h = `<h3>Ergebnisse${lastTrials ? ` (Ø aus ${lastTrials.n} Versuchen, 95 %-KI)` : ''}</h3><table>`;
+  for (const k in r) if (k !== 'name' && k !== 'type') h += `<tr><td>${k}</td>${valCell(r[k])}</tr>`;
+  if (r.type === 'activity' && !lastTrials) {
+    h += `<tr><td colspan="2"><div class="bar"><div style="width:${r['Auslastung %']}%;background:var(--busy)"></div>
+      <div style="width:${r['Blockiert %']}%;background:var(--blocked)"></div></div>
+      <span class="muted">grün = arbeitet · rot = blockiert · grau = wartet auf Arbeit</span></td></tr>`;
+  }
+  return h + '</table>';
+}
+function overallResults() {
+  const src = lastTrials || lastResults; if (!src) return '';
+  let h = `<h3>Gesamt${lastTrials ? ` – ${lastTrials.n} Versuche (Mittel, 95 %-KI)` : ` – nach t = ${fmt(src.time, 1)}`}</h3><table>`;
+  for (const k in src.overall) h += `<tr><td>${k}</td>${valCell(src.overall[k])}</tr>`;
+  h += '</table><h3>Engpass-Übersicht</h3><table><tr><th>Objekt</th><th class="n">Kennzahl</th></tr>';
+  const v = x => (x && typeof x === 'object') ? x.mean : x;
+  for (const id in src.objects) {
+    const r = src.objects[id];
+    if (r.type === 'activity') h += `<tr><td>⚙ ${esc(r.name)}</td><td class="n">${fmt(v(r['Auslastung %']), 1)} % ausgelastet</td></tr>`;
+    if (r.type === 'queue') h += `<tr><td>☰ ${esc(r.name)}</td><td class="n">Ø ${fmt(v(r['Ø Wartezeit']), 1)} warten</td></tr>`;
+    if (r.type === 'source' && v(r['Abgewiesen']) > 0) h += `<tr><td>⇥ ${esc(r.name)}</td><td class="n err">${fmt(v(r['Abgewiesen']), 1)} abgewiesen</td></tr>`;
+  }
+  return h + '</table><p class="muted">Tipp: Objekt antippen für Details.</p>';
+}
+
+// ---------- Simulation steuern ----------
+function settingsOpts(extra = {}) {
+  const s = model.settings;
+  return { duration: s.duration, warmup: s.warmup, seed: s.seed, ...extra };
+}
+function checkModel() {
+  const errs = validate(model);
+  if (errs.length) { alert('Das Modell ist noch nicht vollständig:\n\n' + errs.join('\n')); return false; }
+  return true;
+}
+function startSim() {
+  if (!checkModel()) return false;
+  lastTrials = null;
+  sim = new Simulation(model, settingsOpts({
+    onMove: (from, to) => { if (playing && moving.length < 150) moving.push({ from, to, start: performance.now() }); },
+  }));
+  return true;
+}
+function stopSim(clear) {
+  playing = false; $('#btnPlay').textContent = '▶ Start';
+  if (clear) { sim = null; lastResults = null; lastTrials = null; moving.length = 0; gDots.innerHTML = ''; $('#clock').textContent = 't = 0'; }
+}
+function togglePlay() {
+  if (playing) { stopSim(false); return; }
+  if (!sim || sim.done) { if (!startSim()) return; }
+  playing = true; lastFrame = performance.now(); $('#btnPlay').textContent = '⏸ Pause';
+  requestAnimationFrame(frame);
+}
+function frame(now) {
+  if (!playing) return;
+  const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
+  const rate = 0.05 * Math.pow(10, +$('#speed').value / 25); // Simulationszeit je Sekunde
+  const finished = sim.runUntil(sim.t + dt * rate);
+  $('#clock').textContent = `t = ${fmt(sim.t, 1)} / ${model.settings.duration} ${model.settings.unit}`;
+  renderLive(); renderDots(now);
+  if (finished) { stopSim(false); lastResults = sim.results(); renderSide(); return; }
+  if (Math.floor(now / 500) !== Math.floor((now - dt * 1000) / 500) && !$('#side').contains(document.activeElement)) { lastResults = sim.results(); renderSide(); }
+  requestAnimationFrame(frame);
+}
+
+$('#btnPlay').onclick = togglePlay;
+$('#btnReset').onclick = () => { stopSim(true); render(); renderSide(); };
+$('#btnFast').onclick = () => {
+  stopSim(false);
+  if (!sim || sim.done) { if (!startSim()) return; }
+  moving.length = 0; gDots.innerHTML = '';
+  sim.onMove = null; sim.runUntil(Infinity); lastResults = sim.results(); lastTrials = null;
+  $('#clock').textContent = `t = ${fmt(sim.t, 1)} / ${model.settings.duration} ${model.settings.unit}`;
+  render(); renderSide();
+};
+$('#btnTrials').onclick = () => {
+  if (!checkModel()) return;
+  stopSim(true);
+  const n = Math.max(2, Math.min(200, Math.round(model.settings.trials || 10)));
+  $('#clock').textContent = 'rechne …';
+  setTimeout(() => {
+    lastTrials = trials(model, settingsOpts(), n);
+    $('#clock').textContent = `${n} Versuche fertig`;
+    sel = null; render(); renderSide();
+  }, 20);
+};
+
+// ---------- Datei ----------
+$('#fileMenu').onchange = e => {
+  const v = e.target.value; e.target.value = '';
+  if (v === 'new' && confirm('Aktuelles Modell verwerfen?')) { model = emptyModel(); sel = null; changed(); }
+  if ((v === 'example' || v === 'example2') && confirm('Beispiel laden? Das aktuelle Modell wird ersetzt.')) { model = examples(v); sel = null; fitView(); changed(); }
+  if (v === 'export') {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(model, null, 2)], { type: 'application/json' }));
+    a.download = 'modell.json'; a.click(); URL.revokeObjectURL(a.href);
+  }
+  if (v === 'import') $('#fileIn').click();
+};
+$('#fileIn').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const m = JSON.parse(await f.text());
+    if (!Array.isArray(m.objects) || !Array.isArray(m.links)) throw new Error('Kein gültiges Modell');
+    m.settings = { ...emptyModel().settings, ...(m.settings || {}) };
+    model = m; sel = null; fitView(); changed();
+  } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
+  e.target.value = '';
+};
+
+function fitView() {
+  if (!model.objects.length) { view = { x: 0, y: 0, k: 1 }; applyView(); return; }
+  const r = svg.getBoundingClientRect();
+  const xs = model.objects.map(o => o.x), ys = model.objects.map(o => o.y);
+  const minX = Math.min(...xs) - 30, minY = Math.min(...ys) - 30, maxX = Math.max(...xs) + W + 30, maxY = Math.max(...ys) + H + 30;
+  const k = Math.min(1.4, Math.max(0.3, Math.min(r.width / (maxX - minX), r.height / (maxY - minY))));
+  view = { k, x: (r.width - (maxX - minX) * k) / 2 - minX * k, y: (r.height - (maxY - minY) * k) / 2 - minY * k };
+  applyView();
+}
+
+load(); render(); renderSide(); requestAnimationFrame(fitView);
+</script>
+</body>
+</html>
