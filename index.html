@@ -163,8 +163,9 @@
 <script src="scenarios.js"></script>
 <script>
 'use strict';
-const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor } = SimEngine;
-const SC = SimScenarios;
+const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, DAY, WEEK, WEEKDAYS } = SimEngine;
+const SC = SimScenarios, PROFILES = SC.PROFILES;
+const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 const $ = s => document.querySelector(s);
 const svg = $('#canvas'), world = $('#world'), gLinks = $('#links'), gNodes = $('#nodes'), gDots = $('#dots');
 const NS = 'http://www.w3.org/2000/svg';
@@ -189,12 +190,18 @@ const sc = () => SC[scKey];
 function storeKey(k = scKey) { return STORE + ':' + k; }
 function normalize(m) {
   m.settings = { stauWarn: 5, stauCrit: 15, ...SC[scKey].example().settings, ...(m.settings || {}) };
+  m.settings.calendar = { ...CAL_DEFAULT, ...(m.settings.calendar || {}) };
+  if (m.settings.calendar.on) for (const o of m.objects) if (o.type === 'source' && !o.profile) o.profile = cloneProfile('gleich');
   for (const o of m.objects) if (o.type === 'activity') {
     if (!o.worker) o.worker = 'mensch';
     if (o.efficiency == null) o.efficiency = 80;
   }
   return m;
 }
+function cloneProfile(k) { return { hours: [...PROFILES[k].hours], days: [...PROFILES[k].days] }; }
+const calOn = () => !!(model.settings.calendar && model.settings.calendar.on);
+const calendar = () => new Calendar(model.settings.calendar);
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`;
 function save() { localStorage.setItem(storeKey(), JSON.stringify(model)); }
 function load() {
   // Übernahme eines Modells aus der Vorversion
@@ -203,6 +210,11 @@ function load() {
   if (old) localStorage.removeItem(STORE);
   let m = null;
   try { m = JSON.parse(localStorage.getItem(storeKey())); } catch { m = null; }
+  // Behörde: altes Beispiel ohne Uhrzeit/Wochentag sichern und durch das neue ersetzen
+  if (m && scKey === 'behoerde' && !m.version) {
+    localStorage.setItem(storeKey() + ':v1', JSON.stringify(m)); m = null;
+    setTimeout(() => setHint('Neues Behörden-Beispiel mit Dienstzeiten und Aufkommen nach Uhrzeit geladen', true), 50);
+  }
   model = normalize(m && Array.isArray(m.objects) ? m : sc().example());
 }
 function switchScenario(k) {
@@ -220,12 +232,20 @@ const fmt = (v, d = 2) => typeof v !== 'number' ? v : Number.isInteger(v) ? v.to
 const unitShort = () => ({ Minuten: 'min', Stunden: 'h', Sekunden: 's', Tage: 'd' })[model.settings.unit] || model.settings.unit;
 function fmtDur(v) {
   let s = `${fmt(v, 1)} ${unitShort()}`;
+  if (calOn()) {
+    if (v >= 720) return `${fmt(v / 60, 1)} h ≈ ${fmt(v / DAY, 1)} Tage`;
+    return v >= 60 ? `${s} ≈ ${fmt(v / 60, 1)} h` : s;
+  }
   const day = +model.settings.dayLength;
   if (day > 0 && v >= day * 0.5) s += ` ≈ ${fmt(v / day, 1)} AT`;
   else if (model.settings.unit === 'Minuten' && v >= 60) s += ` ≈ ${fmt(v / 60, 1)} h`;
   return s;
 }
 function fmtClock(t) {
+  if (calOn()) {
+    const d = Math.floor(t / DAY), w = Math.floor(t / WEEK) + 1;
+    return `${WEEKDAYS[d % 7]} · Woche ${w} · ${hhmm(t - d * DAY)} ${calendar().onDuty(t) ? '☀️' : '🌙'}`;
+  }
   const day = +model.settings.dayLength;
   if (day > 0) {
     const d = Math.floor(t / day) + 1, m = t - (d - 1) * day;
@@ -339,10 +359,11 @@ function nodeColor(o) { return o.type === 'activity' ? WORKER_COLOR[o.worker || 
 
 function subtitle(o) {
   const it = sc().items;
+  if (o.type === 'source' && calOn() && o.profile) return `≈ ${fmt(Math.round(weeklyVolume(o)), 0)} pro Woche`;
   if (o.type === 'source') return o.dist.type === 'exp' ? `Ø alle ${fmt(+o.dist.a, 1)} ${unitShort()}` : 'alle ' + describeDist(o.dist);
   if (o.type === 'queue') return 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞');
   if (o.type === 'sink') return scKey === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
-  if (o.worker === 'bot') return `Bot −${o.efficiency} % Zeit · ${o.servers}×`;
+  if (o.worker === 'bot') return `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
   if (o.worker === 'extern') return `${sc().worker.extern} · ${describeDist(o.dist)}`;
   return `${o.servers} ${o.servers > 1 ? 'Plätze' : 'Platz'} · ${describeDist(o.dist)}`;
 }
@@ -442,6 +463,7 @@ function renderLive() {
     const pile = g.querySelector('.pile'), body = g.querySelector('rect.body');
     const o = byId(g.dataset.id);
     body.setAttribute('stroke', nodeColor(o)); body.setAttribute('stroke-width', 2);
+    g.style.opacity = 1;
     if (!sim) { pile.innerHTML = ''; continue; }
     const n = sim.nodes[g.dataset.id]; if (!n) continue;
     const txt = (s, cls = 'lbl') => { const t = el('text', { x: 0, y: 12, class: cls }, live); t.textContent = s; return t; };
@@ -455,6 +477,13 @@ function renderLive() {
         body.setAttribute('stroke', `var(--${lvl})`); body.setAttribute('stroke-width', lvl === 'crit' ? 4 : 3);
       }
     } else if (n.type === 'activity') {
+      const off = !n.onDuty();
+      g.style.opacity = off ? 0.55 : 1;
+      if (off) {
+        txt(n.working ? `🌙 ${n.working} ${n.working > 1 ? 'Fälle ruhen' : 'Fall ruht'}` : '🌙 Dienstschluss');
+        const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live); t.textContent = `✓ ${n.done}`;
+        continue;
+      }
       if (n.servers > 8) { txt(`${n.working} laufend · ✓ ${n.done}`); continue; }
       const k = n.servers;
       for (let i = 0; i < k; i++) {
@@ -607,7 +636,8 @@ function renderSide() {
     h += `<h2 style="color:${nodeColor(o)}">${esc(o.type === 'activity' ? sc().worker[o.worker] : sc().names[o.type])}</h2>`;
     h += field('Name', `<input data-k="name" value="${esc(o.name)}">`);
     if (o.type === 'source') {
-      h += `<h3>Zeit zwischen ${esc(sc().items)} (${u})</h3>` + distEditor(o.dist);
+      h += `<h3>Zeit zwischen zwei Ankünften (${u})${calOn() ? ' bei 100 % Aufkommen' : ''}</h3>` + distEditor(o.dist);
+      h += calOn() ? profileEditor(o) : `<div class="box small">Aufkommen nach Uhrzeit und Wochentag: <button id="btnCalOn">🕒 Kalender einschalten</button></div>`;
       h += field(`${esc(sc().items)} je Ankunft`, num('batch', o.batch || 1, 'min="1" step="1"'));
       h += field('Max. Anzahl (0 = ∞)', num('limit', o.limit || 0, 'min="0" step="1"'));
     }
@@ -632,6 +662,12 @@ function activityEditor(o, u) {
   let h = '<h3>Besetzung</h3><div class="seg">' +
     ['mensch', 'bot', 'extern'].map(w => `<button data-worker="${w}" class="${o.worker === w ? 'on' : ''}">${
       { mensch: '👤 Mensch', bot: '🤖 ' + esc(scKey === 'behoerde' ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
+  if (calOn()) {
+    const c = model.settings.calendar;
+    h += `<p class="small ${o.worker === 'mensch' ? 'muted' : 'good'}">${o.worker === 'mensch'
+      ? `🕒 Arbeitet in der Dienstzeit: ${dayList(c.workDays)} ${hhmm(c.workStart)}–${hhmm(c.workEnd)} Uhr. Angefangene Fälle ruhen bis zum nächsten Dienstbeginn.`
+      : '🕒 Arbeitet rund um die Uhr (24/7), auch nachts und am Wochenende.'}</p>`;
+  }
   if (o.worker === 'extern') h += '<p class="muted small">Externe Wartezeit, z. B. bis Unterlagen nachgereicht werden. Kein Personal, daher viele parallele Plätze.</p>';
   h += field(o.worker === 'bot' ? 'Bot-Instanzen (parallel)' : o.worker === 'extern' ? 'Parallele Fälle' : 'Anzahl Arbeitsplätze',
     num('servers', o.servers, 'min="1" step="1"'));
@@ -675,10 +711,11 @@ function overviewPanel(u) {
   h += potentialBlock();
   if (lastResults && lastResults.series) h += chartBlock(queueIds(), `${scKey === 'behoerde' ? 'Arbeitsvorrat in den Körben' : 'Warteschlangen'} im Zeitverlauf`);
   h += '<h3>Simulation</h3>';
-  h += field(`Laufzeit (${u})`, `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
+  h += calendarSettings();
+  h += field(`Laufzeit (${u})${calOn() ? ` <span class="muted">= ${fmt(s.duration / WEEK, 1)} Wochen</span>` : ''}`, `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
   h += field(`Aufwärmphase (${u})`, `<input type="number" min="0" data-s="warmup" value="${s.warmup}">`);
   h += field('Zeiteinheit', `<input data-s="unit" value="${u}">`);
-  h += field(`Arbeitstag (${u}, 0 = aus)`, `<input type="number" min="0" data-s="dayLength" value="${s.dayLength || 0}">`);
+  if (!calOn()) h += field(`Arbeitstag (${u}, 0 = aus)`, `<input type="number" min="0" data-s="dayLength" value="${s.dayLength || 0}">`);
   h += field('Stau-Warnung ab', `<input type="number" min="1" data-s="stauWarn" value="${s.stauWarn || 5}">`);
   h += field('Starker Stau ab', `<input type="number" min="1" data-s="stauCrit" value="${s.stauCrit || 15}">`);
   h += field('Anzahl Versuche', `<input type="number" min="2" max="200" step="1" data-s="trials" value="${s.trials}">`);
@@ -705,6 +742,12 @@ function bindSide(side) {
     model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value; changed();
   });
   side.querySelectorAll('[data-worker]').forEach(b => b.onclick = () => setWorker(byId(sel.id), b.dataset.worker));
+  bindCalendar(side);
+  side.querySelectorAll('.prof').forEach(bindProfile);
+  const preset = $('#profPreset');
+  if (preset) preset.onchange = () => { if (!preset.value) return; byId(sel.id).profile = cloneProfile(preset.value); changed(); };
+  const calBtn = $('#btnCalOn');
+  if (calBtn) calBtn.onclick = () => { model.settings.calendar.on = true; normalize(model); changed(); };
   const eff = $('#effRange');
   if (eff) {
     eff.oninput = () => {
@@ -729,6 +772,105 @@ function fillDistDefaults(d) {
   if (d.type === 'gleich') { d.a = +(m * 0.5).toFixed(2); d.b = +(m * 1.5).toFixed(2); }
   if (d.type === 'normal') { d.a = m; d.b = +(m * 0.2).toFixed(2); }
   if (d.type === 'dreieck') { d.a = +(m * 0.6).toFixed(2); d.b = m; d.c = +(m * 1.6).toFixed(2); }
+}
+
+// ---------- Kalender & Dienstzeiten ----------
+function dayList(days) {
+  const on = WEEKDAYS.filter((_, i) => days[i]);
+  if (days.join('') === '1111100') return 'Mo–Fr';
+  return on.join(', ') || 'keine Tage';
+}
+function calendarSettings() {
+  const c = model.settings.calendar;
+  let h = `<h3>Kalender & Dienstzeiten</h3>
+    <label class="f"><span>Uhrzeit & Wochentage simulieren</span><input type="checkbox" id="calOn" ${c.on ? 'checked' : ''} style="width:auto"></label>`;
+  if (!c.on) return h + '<p class="muted small">Ohne Kalender arbeiten alle durchgehend.</p>';
+  h += field('Dienstbeginn', `<input type="time" step="900" data-cal="workStart" value="${hhmm(c.workStart)}">`);
+  h += field('Dienstende', `<input type="time" step="900" data-cal="workEnd" value="${hhmm(c.workEnd)}">`);
+  h += `<div class="seg">${WEEKDAYS.map((d, i) => `<button data-calday="${i}" class="${c.workDays[i] ? 'on' : ''}">${d}</button>`).join('')}</div>
+    <p class="muted small">👤 Menschen arbeiten nur in dieser Dienstzeit, 🤖 Bots und ⏳ externe Wartezeiten rund um die Uhr.
+    Die Simulation beginnt am Montag 00:00 Uhr. Das Aufkommen stellst du beim ${esc(sc().names.source)} ein.</p>`;
+  return h;
+}
+function bindCalendar(side) {
+  const on = side.querySelector('#calOn');
+  if (on) on.onchange = () => {
+    model.settings.calendar.on = on.checked;
+    if (on.checked && model.settings.duration < WEEK) { model.settings.duration = 4 * WEEK; model.settings.warmup = WEEK; }
+    normalize(model); changed(); fitView();
+  };
+  side.querySelectorAll('[data-cal]').forEach(inp => inp.onchange = () => {
+    const [hh, mm] = (inp.value || '00:00').split(':').map(Number);
+    model.settings.calendar[inp.dataset.cal] = Math.min(DAY, hh * 60 + mm);
+    changed();
+  });
+  side.querySelectorAll('[data-calday]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.calday; model.settings.calendar.workDays[i] = model.settings.calendar.workDays[i] ? 0 : 1; changed();
+  });
+}
+
+// Aufkommensprofil: Balken per Finger/Maus hochziehen (0–300 %)
+const PROF_MAX = 300;
+function profileEditor(o) {
+  const p = o.profile, c = model.settings.calendar, cal = new Calendar(c);
+  let tot = 0, off = 0;
+  for (let d = 0; d < 7; d++) for (let hr = 0; hr < 24; hr++) {
+    const w = p.hours[hr] * p.days[d]; tot += w;
+    if (!cal.onDuty(d * DAY + hr * 60 + 30)) off += w;
+  }
+  const preset = Object.entries(PROFILES).find(([, v]) => v.hours.join() === p.hours.join() && v.days.join() === p.days.join());
+  return `<h3>Aufkommen nach Uhrzeit</h3>${profileSvg(o, 'hours')}
+    <h3>Aufkommen nach Wochentag</h3>${profileSvg(o, 'days')}
+    <p class="muted small">Balken hochziehen oder antippen · 100 % = Grundaufkommen · grau hinterlegt = außerhalb der Dienstzeit</p>
+    ${field('Vorlage', `<select id="profPreset"><option value="">${preset ? '' : 'eigenes Profil'}</option>${Object.entries(PROFILES).map(([k, v]) =>
+      `<option value="${k}" ${preset && preset[0] === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select>`)}
+    <div class="box small"><b>≈ ${fmt(Math.round(weeklyVolume(o)), 0)} ${esc(sc().items)} pro Woche</b>
+      · davon <b>${fmt(tot ? off / tot * 100 : 0, 0)} %</b> außerhalb der Dienstzeit (Bots könnten sie sofort bearbeiten)</div>`;
+}
+function profileSvg(o, key) {
+  const vals = o.profile[key], n = vals.length, Wc = 360, Hc = key === 'hours' ? 130 : 110, pl = 30, pb = 18, pt = 14;
+  const bw = (Wc - pl) / n, y = v => pt + (1 - v / PROF_MAX) * (Hc - pt - pb);
+  const c = model.settings.calendar;
+  let g = '';
+  // Dienstzeit-Hintergrund
+  for (let i = 0; i < n; i++) {
+    const duty = key === 'hours' ? (i * 60 >= c.workStart && (i + 1) * 60 <= c.workEnd) : !!c.workDays[i];
+    if (!duty) g += `<rect x="${pl + i * bw}" y="${pt}" width="${bw}" height="${Hc - pt - pb}" fill="var(--line)" opacity=".35"/>`;
+  }
+  for (const v of [0, 100, 200, 300]) g += `<line class="grid" x1="${pl}" x2="${Wc}" y1="${y(v)}" y2="${y(v)}" ${v === 100 ? 'stroke-dasharray="4 3"' : ''}/>
+    <text class="axis" x="${pl - 4}" y="${y(v) + 3}" text-anchor="end">${v}</text>`;
+  for (let i = 0; i < n; i++) {
+    const v = vals[i], top = y(v), hgt = Math.max(0, y(0) - top);
+    g += `<rect class="pbar" data-i="${i}" x="${pl + i * bw + 1}" y="${top}" width="${bw - 2}" height="${hgt}" rx="2" fill="var(--src)"/>`;
+    const lbl = key === 'hours' ? (i % 3 === 0 ? String(i) : '') : WEEKDAYS[i];
+    if (lbl) g += `<text class="axis" x="${pl + i * bw + bw / 2}" y="${Hc - 5}" text-anchor="middle">${lbl}</text>`;
+    if (key === 'days') g += `<text class="axis" x="${pl + i * bw + bw / 2}" y="${top - 3}" text-anchor="middle">${v}</text>`;
+  }
+  g += `<text class="axis pval" x="${Wc}" y="10" text-anchor="end"></text>`;
+  return `<div class="prof" data-key="${key}" data-n="${n}" data-w="${Wc}" data-h="${Hc}" data-pl="${pl}" data-pb="${pb}" data-pt="${pt}">
+    <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="Aufkommen nach ${key === 'hours' ? 'Uhrzeit' : 'Wochentag'}"
+      style="display:block;width:100%;height:auto;touch-action:none;cursor:ns-resize">${g}</svg></div>`;
+}
+function bindProfile(div) {
+  const o = byId(sel.id), key = div.dataset.key, vals = o.profile[key];
+  const n = +div.dataset.n, Wc = +div.dataset.w, Hc = +div.dataset.h, pl = +div.dataset.pl, pb = +div.dataset.pb, pt = +div.dataset.pt;
+  const svgEl = div.querySelector('svg'), lbl = div.querySelector('.pval');
+  let active = false, dirty = false;
+  const apply = e => {
+    const r = svgEl.getBoundingClientRect();
+    const sx = (e.clientX - r.left) / r.width * Wc, sy = (e.clientY - r.top) / r.height * Hc;
+    const i = Math.floor((sx - pl) / ((Wc - pl) / n));
+    if (i < 0 || i >= n) return;
+    const v = Math.max(0, Math.min(PROF_MAX, Math.round((1 - (sy - pt) / (Hc - pt - pb)) * PROF_MAX / 5) * 5));
+    vals[i] = v; dirty = true;
+    const bar = svgEl.querySelector(`.pbar[data-i="${i}"]`), top = pt + (1 - v / PROF_MAX) * (Hc - pt - pb);
+    bar.setAttribute('y', top); bar.setAttribute('height', Math.max(0, Hc - pb - top));
+    lbl.textContent = `${key === 'hours' ? `${i}–${i + 1} Uhr` : WEEKDAYS[i]}: ${v} %`;
+  };
+  svgEl.addEventListener('pointerdown', e => { active = true; svgEl.setPointerCapture(e.pointerId); apply(e); });
+  svgEl.addEventListener('pointermove', e => { if (active) apply(e); });
+  const end = () => { if (!active) return; active = false; if (dirty) changed(); };
+  svgEl.addEventListener('pointerup', end); svgEl.addEventListener('pointercancel', end);
 }
 
 // ---------- Ergebnisse ----------
@@ -818,7 +960,7 @@ function setReference() {
 }
 
 // ---------- Vergleich Mensch vs. Bot ----------
-function simOpts(extra = {}) { const s = model.settings; return { duration: s.duration, warmup: s.warmup, seed: s.seed, ...extra }; }
+function simOpts(extra = {}) { const s = model.settings; return { duration: s.duration, warmup: s.warmup, seed: s.seed, calendar: s.calendar, ...extra }; }
 const clone = x => JSON.parse(JSON.stringify(x));
 function variant(changes) {
   const m = clone(model);
@@ -848,7 +990,7 @@ function verdictText(d, base, extraBn) {
 function compareBox(o) {
   let h = `<div class="box"><b>⚖ Lohnt sich hier ein Bot?</b>
     <p class="muted small">Rechnet beide Varianten mit identischen Anträgen und Zufallszahlen (${model.settings.trials} Versuche).
-    Bot mit ${o.efficiency} % Zeitersparnis.</p>
+    Bot mit ${o.efficiency} % Zeitersparnis${calOn() ? ', rund um die Uhr' : ''}.</p>
     <button id="btnCompare">⚖ Mensch vs. Bot vergleichen</button>`;
   const c = compareResult;
   if (c && c.id === o.id) {
@@ -926,7 +1068,8 @@ function potentialBlock() {
 function queueIds() { return model.objects.filter(o => o.type === 'queue').map(o => o.id); }
 function seriesColor(id) { const i = queueIds().indexOf(id); return `var(--s${(i % 8) + 1})`; }
 function niceMax(v) { if (v <= 5) return 5; const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return v; }
-function axisTime(t) { const day = +model.settings.dayLength; return day > 0 ? `${fmt(t / day, t / day < 10 && t % day ? 1 : 0)} AT` : `${fmt(t, 0)}`; }
+function axisTime(t) {
+  if (calOn()) return `Woche ${fmt(t / WEEK, Number.isInteger(t / WEEK) ? 0 : 1)}`; const day = +model.settings.dayLength; return day > 0 ? `${fmt(t / day, t / day < 10 && t % day ? 1 : 0)} AT` : `${fmt(t, 0)}`; }
 function chartBlock(ids, title) {
   const src = lastResults; if (!src || !src.series || src.series.t.length < 2) return '';
   ids = ids.slice(0, 8);
@@ -937,6 +1080,19 @@ function chartBlock(ids, title) {
   const x = v => padL + v / tmax * (Wc - padL - padR), y = v => padT + (1 - v / ymax) * (Hc - padT - padB);
   let g = '';
   for (const v of [0, ymax / 2, ymax]) g += `<line class="grid" x1="${padL}" x2="${Wc - padR}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${padL - 4}" y="${y(v) + 3}" text-anchor="end">${fmt(v, Number.isInteger(v) ? 0 : 1)}</text>`;
+  if (calOn()) {
+    // Zeiten außerhalb der Dienstzeit hinterlegen
+    const c = model.settings.calendar, bottom = Hc - padB, top = padT;
+    for (let d = 0; d * DAY < tmax; d++) {
+      const spans = c.workDays[d % 7] ? [[d * DAY, d * DAY + c.workStart], [d * DAY + c.workEnd, (d + 1) * DAY]] : [[d * DAY, (d + 1) * DAY]];
+      for (const [a, b] of spans) {
+        const xa = x(Math.min(a, tmax)), xb = x(Math.min(b, tmax));
+        if (xb > xa) g += `<rect x="${xa.toFixed(1)}" y="${top}" width="${(xb - xa).toFixed(2)}" height="${bottom - top}" fill="var(--line)" opacity=".35"/>`;
+      }
+    }
+    const weeks = Math.round(tmax / WEEK), step = Math.max(1, Math.ceil(weeks / 5));
+    for (let w = 0; w * WEEK <= tmax + 1; w += step) g += `<text class="axis" x="${x(w * WEEK)}" y="${Hc - 6}" text-anchor="${w === 0 ? 'start' : w * WEEK >= tmax - 1 ? 'end' : 'middle'}">${w === 0 ? 'Start' : `Wo ${w}`}</text>`;
+  } else
   for (const v of [0, tmax / 2, tmax]) g += `<text class="axis" x="${x(v)}" y="${Hc - 6}" text-anchor="${v === 0 ? 'start' : v === tmax ? 'end' : 'middle'}">${axisTime(v)}</text>`;
   g += `<line x1="${padL}" x2="${Wc - padR}" y1="${y(warn)}" y2="${y(warn)}" stroke="var(--warn)" stroke-dasharray="4 3" stroke-width="1"/>`;
   const ends = [];
@@ -954,7 +1110,8 @@ function chartBlock(ids, title) {
   g += `<g class="cross" style="display:none"><line y1="${padT}" y2="${Hc - padB}" stroke="var(--muted)" stroke-width="1"/></g>
         <rect class="hit" x="${padL}" y="${padT}" width="${Wc - padL - padR}" height="${Hc - padT - padB}" fill="transparent"/>`;
   const legend = `<div class="legend">${ids.length > 1 ? ids.map(id => `<span><i class="sw" style="background:${seriesColor(id)}"></i>${esc(byId(id).name)}</span>`).join('') : ''}
-    <span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--warn) 0 4px,transparent 4px 7px)"></i>Stau-Warnung ab ${warn}</span></div>`;
+    <span><i class="sw" style="background:repeating-linear-gradient(90deg,var(--warn) 0 4px,transparent 4px 7px)"></i>Stau-Warnung ab ${warn}</span>
+    ${calOn() ? '<span><i class="sw" style="height:10px;background:var(--line);opacity:.6"></i>außerhalb der Dienstzeit</span>' : ''}</div>`;
   return `<h3>${esc(title)}</h3><div class="chart" data-ids="${ids.join(',')}" data-tmax="${tmax}" data-pl="${padL}" data-pr="${padR}" data-w="${Wc}">
     <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="${esc(title)}">${g}</svg><div class="tip"></div></div>${legend}
     <p class="muted small">Anzahl wartender ${esc(sc().items)} je ${scKey === 'behoerde' ? 'Korb' : 'Warteschlange'} (Lauf mit Startwert ${model.settings.seed}).</p>`;

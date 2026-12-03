@@ -6,6 +6,8 @@ const S = require('../engine.js');
 const SC = require('../scenarios.js');
 
 const clone = x => JSON.parse(JSON.stringify(x));
+// Simulationsoptionen wie in der App (inkl. Kalender)
+const optsOf = (m, extra = {}) => ({ duration: m.settings.duration, warmup: m.settings.warmup, calendar: m.settings.calendar, seed: 1, ...extra });
 const near = (actual, expected, tol, msg) =>
   assert.ok(Math.abs(actual - expected) <= tol, `${msg}: ${actual} statt ${expected} ± ${tol}`);
 
@@ -60,7 +62,7 @@ test('M/M/3 entspricht Erlang-C', () => {
 });
 
 test('gleicher Startwert → identisches Ergebnis, anderer → anderes', () => {
-  const m = SC.behoerde.example(), o = { duration: 3000, seed: 5 };
+  const m = SC.behoerde.example(), o = optsOf(m, { duration: 20000, seed: 5 });
   const a = new S.Simulation(m, o).run(), b = new S.Simulation(m, o).run(), c = new S.Simulation(m, { ...o, seed: 6 }).run();
   assert.deepEqual(a.overall, b.overall);
   assert.notDeepEqual(a.overall, c.overall);
@@ -83,7 +85,7 @@ test('Bot verkürzt die Bearbeitungszeit um den Effizienzfaktor', () => {
 test('Tausch Mensch → Bot ändert die Ankünfte nicht (faire Vergleiche)', () => {
   const m = SC.behoerde.example(), bot = clone(m);
   bot.objects.find(o => o.id === 'b5').worker = 'bot';
-  const o = { duration: 5000, seed: 11, record: true };
+  const o = optsOf(m, { seed: 11, record: true });
   const a = new S.Simulation(m, o).run(), b = new S.Simulation(bot, o).run();
   assert.equal(a.objects.b1['Erzeugt'], b.objects.b1['Erzeugt']);
   // Schritte vor dem Tausch verhalten sich identisch
@@ -134,7 +136,7 @@ test('begrenzte Kapazität: Abweisung und Blockieren', () => {
 
 test('Mengenbilanz bleibt bei Schleifen (Nachforderung) erhalten', () => {
   const m = SC.behoerde.example();
-  const sim = new S.Simulation(m, { duration: 9600, seed: 4 });
+  const sim = new S.Simulation(m, optsOf(m, { seed: 4, warmup: 0 }));
   const r = sim.run();
   let inside = 0;
   for (const n of Object.values(sim.nodes)) {
@@ -155,8 +157,8 @@ test('Aufwärmphase setzt Statistiken zurück', () => {
 });
 
 test('Zeitreihe wird aufgezeichnet', () => {
-  const r = new S.Simulation(SC.behoerde.example(), { duration: 3000, record: true }).run();
-  assert.ok(r.series.t.length >= 290 && r.series.t.length <= 302, 'ca. 300 Messpunkte');
+  const m = SC.behoerde.example(), r = new S.Simulation(m, optsOf(m, { record: true })).run();
+  assert.ok(r.series.t.length >= 595 && r.series.t.length <= 602, 'ca. 600 Messpunkte im Kalendermodus');
   assert.deepEqual(Object.keys(r.series.q).sort(), ['b2', 'b4', 'b7', 'b9']);
   assert.equal(r.series.q.b4.length, r.series.t.length);
 });
@@ -168,7 +170,7 @@ test('Modellprüfung findet Fehler', () => {
 });
 
 test('Versuche und gepaarter Vergleich', () => {
-  const m = SC.behoerde.example(), o = { duration: 4800, warmup: 480, seed: 1 };
+  const m = SC.behoerde.example(), o = optsOf(m, { duration: 20160, warmup: 2880 });
   const base = S.trials(m, o, 10);
   assert.equal(base.runs.length, 10);
   const d = base.overall['Ø Durchlaufzeit'];
@@ -178,7 +180,7 @@ test('Versuche und gepaarter Vergleich', () => {
 });
 
 test('Behörde: Bot am Engpass hilft mehr als an einem unkritischen Schritt', () => {
-  const m = SC.behoerde.example(), s = m.settings, o = { duration: s.duration, warmup: s.warmup, seed: 1 };
+  const m = SC.behoerde.example(), o = optsOf(m);
   const base = S.trials(m, o, 15);
   const swap = id => { const x = clone(m); x.objects.find(a => a.id === id).worker = 'bot'; return S.trials(x, o, 15); };
   const dlz = r => r.overall['Ø Durchlaufzeit'];
@@ -195,8 +197,118 @@ test('alle Beispielszenarien sind gültig und lauffähig', () => {
   for (const [key, sc] of Object.entries(SC)) {
     const m = sc.example();
     assert.deepEqual(S.validate(m), [], key);
-    const r = new S.Simulation(m, { duration: m.settings.duration, warmup: m.settings.warmup }).run();
+    const r = new S.Simulation(m, optsOf(m)).run();
     assert.ok(r.overall['Durchsatz gesamt'] > 0, key + ' liefert Durchsatz');
     for (const t of ['source', 'queue', 'activity', 'sink']) assert.ok(sc.names[t], key + ' Begriff ' + t);
   }
+});
+
+// ---------- Kalender, Dienstzeiten, Aufkommensprofil ----------
+const OFFICE = { on: true, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
+const D = S.DAY;
+
+test('Kalender: Dienstzeiten, nächster Dienstbeginn, Arbeitszeit über Nacht und Wochenende', () => {
+  const c = new S.Calendar(OFFICE);
+  assert.equal(c.onDuty(8 * 60), true, 'Mo 08:00 im Dienst');
+  assert.equal(c.onDuty(16 * 60), false, 'Mo 16:00 Feierabend');
+  assert.equal(c.onDuty(5 * D + 10 * 60), false, 'Sa 10:00 frei');
+  assert.equal(c.nextStart(17 * 60), D + 480, 'Mo abends → Di 08:00');
+  assert.equal(c.nextStart(4 * D + 17 * 60), 7 * D + 480, 'Fr abends → Mo 08:00');
+  assert.equal(c.addWork(15 * 60, 120), D + 480 + 60, '2 h ab Mo 15:00 → Di 09:00');
+  assert.equal(c.addWork(4 * D + 15 * 60, 90), 7 * D + 480 + 30, 'über das Wochenende');
+  assert.equal(c.between(0, 7 * D), 5 * 8 * 60, '40 Stunden pro Woche');
+  assert.equal(new S.Calendar({ on: true, workStart: 480, workEnd: 960, workDays: [0, 0, 0, 0, 0, 0, 0] }).nextStart(0), Infinity);
+});
+
+function shiftLine(worker, arrivalAt) {
+  return {
+    objects: [
+      { id: 'a', type: 'source', name: 'E', dist: { type: 'fest', a: arrivalAt }, limit: 1 },
+      { id: 'q', type: 'queue', name: 'Q' },
+      { id: 'w', type: 'activity', name: 'W', servers: 1, dist: { type: 'fest', a: 60 }, worker, efficiency: 0 },
+      { id: 'z', type: 'sink', name: 'Z' }],
+    links: [{ from: 'a', to: 'q' }, { from: 'q', to: 'w' }, { from: 'w', to: 'z' }],
+  };
+}
+test('Menschen arbeiten nur in der Dienstzeit, Bots rund um die Uhr', () => {
+  // Antrag kommt Mo 20:00 an, 60 min Bearbeitung
+  const human = new S.Simulation(shiftLine('mensch', 20 * 60), { duration: 3 * D, calendar: OFFICE }).run();
+  near(human.objects.z['Max. Durchlaufzeit'], (D + 480 + 60) - 20 * 60, 1e-9, 'Mensch: Start Di 08:00, fertig 09:00');
+  near(human.objects.q['Max. Wartezeit'], D + 480 - 20 * 60, 1e-9, 'wartet über Nacht im Korb');
+  const bot = new S.Simulation(shiftLine('bot', 20 * 60), { duration: 3 * D, calendar: OFFICE }).run();
+  near(bot.objects.z['Max. Durchlaufzeit'], 60, 1e-9, 'Bot arbeitet nachts');
+  const ext = new S.Simulation(shiftLine('extern', 20 * 60), { duration: 3 * D, calendar: OFFICE }).run();
+  near(ext.objects.z['Max. Durchlaufzeit'], 60, 1e-9, 'externe Wartezeit läuft auch nachts');
+  // ohne Kalender verhält sich der Mensch wie bisher
+  const plain = new S.Simulation(shiftLine('mensch', 20 * 60), { duration: 3 * D }).run();
+  near(plain.objects.z['Max. Durchlaufzeit'], 60, 1e-9, 'ohne Kalender keine Dienstzeiten');
+});
+
+test('angefangene Arbeit ruht nach Dienstschluss und läuft am nächsten Morgen weiter', () => {
+  const r = new S.Simulation(shiftLine('mensch', 15 * 60 + 30), { duration: 3 * D, calendar: OFFICE }).run();
+  // Start 15:30, 30 min bis 16:00, Rest 30 min ab Di 08:00
+  near(r.objects.z['Max. Durchlaufzeit'], (D + 480 + 30) - (15 * 60 + 30), 1e-9, 'Fertig Di 08:30');
+  near(r.objects.w['Ø Bearbeitungszeit'], 60, 1e-9, 'Bearbeitungszeit zählt nur Arbeitszeit');
+});
+
+test('Auslastung bezieht sich bei Menschen auf die Dienstzeit', () => {
+  // Jede Stunde ein Antrag, 30 min Arbeit → im Dienst gut ausgelastet, über Nacht stapelt sich Arbeit
+  const m = line({ arrival: { type: 'fest', a: 60 }, service: { type: 'fest', a: 30 } });
+  const r = new S.Simulation(m, { duration: 4 * WEEKS(), warmup: WEEKS(), calendar: OFFICE }).run();
+  // 168 Anträge/Woche × 30 min = 84 h Arbeit, aber nur 40 h Dienst → dauerhaft voll ausgelastet
+  near(r.objects.w['Auslastung %'], 100, 0.5, 'Mensch: 100 % der Dienstzeit');
+  assert.ok(r.objects.q['Aktuell'] > 100, 'Rückstau wächst');
+  const b = new S.Simulation(clone(m), { duration: 4 * WEEKS(), warmup: WEEKS(), calendar: OFFICE }).run();
+  assert.deepEqual(b.objects.w['Auslastung %'], r.objects.w['Auslastung %']);
+  m.objects[2].worker = 'bot'; m.objects[2].efficiency = 0;
+  const bot = new S.Simulation(m, { duration: 4 * WEEKS(), warmup: WEEKS(), calendar: OFFICE }).run();
+  near(bot.objects.w['Auslastung %'], 50, 0.5, 'Bot: 50 % rund um die Uhr');
+});
+function WEEKS() { return S.WEEK; }
+
+test('Aufkommensprofil: Uhrzeit und Wochentag steuern die Ankünfte', () => {
+  const hours = Array(24).fill(0); hours[9] = 100; hours[14] = 300;
+  const days = [200, 100, 100, 100, 100, 0, 0];
+  const m = {
+    objects: [{ id: 'a', type: 'source', name: 'E', dist: { type: 'exp', a: 2 }, profile: { hours, days } },
+      { id: 'z', type: 'sink', name: 'Z' }],
+    links: [{ from: 'a', to: 'z' }],
+  };
+  const sim = new S.Simulation(m, { duration: 20 * S.WEEK, calendar: OFFICE, seed: 3 });
+  const byHour = Array(24).fill(0), byDay = Array(7).fill(0);
+  sim.nodes.z.accept = function (item) { byHour[Math.floor((item.born % D) / 60)]++; byDay[Math.floor(item.born / D) % 7]++; };
+  sim.run();
+  const total = byHour.reduce((a, v) => a + v, 0);
+  assert.equal(byHour[9] + byHour[14], total, 'nur in den Stunden mit Aufkommen');
+  near(byHour[14] / byHour[9], 3, 0.15, '14 Uhr dreimal so stark wie 9 Uhr');
+  assert.equal(byDay[5] + byDay[6], 0, 'am Wochenende nichts');
+  near(byDay[0] / byDay[1], 2, 0.15, 'Montag doppelt so stark');
+  const expected = S.weeklyVolume(m.objects[0]) * 20;
+  near(total, expected, expected * 0.03, 'Wochenvolumen wie berechnet');
+});
+
+test('Aufkommensprofil mit fester Zwischenankunftszeit überspringt ruhige Stunden', () => {
+  const hours = Array(24).fill(0); hours[10] = 100;
+  const m = {
+    objects: [{ id: 'a', type: 'source', name: 'E', dist: { type: 'fest', a: 10 }, profile: { hours, days: Array(7).fill(100) } },
+      { id: 'z', type: 'sink', name: 'Z' }],
+    links: [{ from: 'a', to: 'z' }],
+  };
+  const r = new S.Simulation(m, { duration: 7 * D, calendar: OFFICE }).run();
+  assert.ok(r.objects.a['Erzeugt'] >= 6 * 7 && r.objects.a['Erzeugt'] <= 7 * 7, 'ca. 6–7 pro Tag in der 10-Uhr-Stunde: ' + r.objects.a['Erzeugt']);
+  const allZero = { ...m, objects: [{ ...m.objects[0], profile: { hours: Array(24).fill(0), days: Array(7).fill(100) } }, m.objects[1]] };
+  assert.equal(new S.Simulation(allZero, { duration: 7 * D, calendar: OFFICE }).run().objects.a['Erzeugt'], 0, 'Profil 0 → keine Ankünfte, kein Hängen');
+});
+
+test('Behörde mit Dienstzeiten: Bots nutzen die Nacht, Stau verlagert sich', () => {
+  const m = SC.behoerde.example(), o = optsOf(m);
+  const base = S.trials(m, o, 10);
+  const scan = clone(m); scan.objects.find(a => a.id === 'b3').worker = 'bot';
+  const t = S.trials(scan, o, 10);
+  // Scan-Bot arbeitet nachts → Posteingang leer, dafür wartet mehr im Korb vor der (menschlichen) Prüfung
+  assert.ok(t.objects.b2['Ø Wartezeit'].mean < base.objects.b2['Ø Wartezeit'].mean * 0.1, 'Posteingang wird nachts abgearbeitet');
+  assert.ok(t.objects.b4['Ø Wartezeit'].mean > base.objects.b4['Ø Wartezeit'].mean * 1.5, 'Korb: Prüfung staut sich stattdessen');
+  const all = clone(m); for (const a of all.objects) if (a.type === 'activity' && a.worker === 'mensch') a.worker = 'bot';
+  const d = S.pairedDiff(base.runs, S.trials(all, o, 10).runs, r => r.overall['Ø Durchlaufzeit']);
+  assert.ok(d.significant && d.mean < -0.5 * base.overall['Ø Durchlaufzeit'].mean, 'Vollautomatisierung mehr als halbiert die Durchlaufzeit');
 });

@@ -44,11 +44,12 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   const piles = await p.$$eval('g.pile', ps => ps.map(x => x.childElementCount));
   check(piles.some(c => c > 0), 'Aktenstapel über den Körben sichtbar');
   check(await p.$$eval('#side .chart polyline', l => l.length) === 4, 'Zeitverlauf zeigt 4 Körbe');
-  check(await p.$$eval('#side .legend span', l => l.length) === 5, 'Legende: 4 Körbe + Stau-Schwelle');
+  check(await p.$$eval('#side .legend span', l => l.length) === 6, 'Legende: 4 Körbe + Stau-Schwelle + Dienstzeit');
   check((await p.textContent('#side')).includes('Engpass'), 'Engpass wird markiert');
-  check((await p.textContent('#clock')).startsWith('fertig · Arbeitstag'), 'Uhr zeigt Arbeitstage');
+  check(/^fertig · Mo · Woche 5 · 00:00/.test(await p.textContent('#clock')), 'Uhr zeigt Wochentag, Woche und Uhrzeit');
+  check(await p.$$eval('#side .chart rect[opacity]', r => r.length) > 20, 'Diagramm hinterlegt Nächte und Wochenenden');
   await p.hover('#side .chart svg', { position: { x: 150, y: 60 } });
-  check(await p.$eval('#side .chart .tip', t => getComputedStyle(t).display === 'block' && t.textContent.includes('Arbeitstag')), 'Tooltip im Diagramm');
+  check(await p.$eval('#side .chart .tip', t => getComputedStyle(t).display === 'block' && /Woche \d/.test(t.textContent)), 'Tooltip im Diagramm');
   await p.screenshot({ path: SHOTS + '/2-ergebnis.png' });
   const bigPile = await p.evaluate(() => {
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); drawPile(g, 40);
@@ -59,8 +60,10 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
 
   console.log('Animation mit Live-Tausch');
   await p.click('#btnReset');
-  await p.click('#btnPlay'); await p.waitForTimeout(2500);
-  check(await p.$$eval('#dots rect', r => r.length) > 0, 'Akten wandern zwischen den Stationen');
+  await p.click('#btnPlay');
+  let sawDots = false;
+  for (let i = 0; i < 40 && !sawDots; i++) { await p.waitForTimeout(200); sawDots = await p.$$eval('#dots rect', r => r.length) > 0; }
+  check(sawDots, 'Akten wandern zwischen den Stationen');
   const tBefore = await p.evaluate(() => sim.t);
   await p.click(pillOf('b8')); await p.waitForTimeout(800);
   check(await p.evaluate(() => sim !== null && sim.nodes.b8.factor < 1), 'Bot wird live eingesetzt, Simulation läuft weiter');
@@ -127,6 +130,58 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.reload(); await p.waitForTimeout(300);
   check(await p.$eval('#scenario', s => s.value) === 'behoerde' && await p.evaluate(() => byId('b8').worker) === 'bot', 'Nach Neuladen erhalten');
 
+  console.log('Kalender: Dienstschluss, Bots nachts, Aufkommensprofil');
+  await p.click('#btnReset'); await p.waitForTimeout(100);
+  await p.evaluate(() => { startSim(); sim.runUntil(20 * 60); renderLive(); });   // Montag 20:00
+  const night = await p.evaluate(() => ({
+    clock: fmtClock(sim.t),
+    humanTxt: document.querySelector('g.node[data-id="b10"] .live').textContent,
+    humanOpacity: document.querySelector('g.node[data-id="b10"]').style.opacity,
+    botTxt: document.querySelector('g.node[data-id="b8"] .live').textContent,
+  }));
+  check(night.clock === 'Mo · Woche 1 · 20:00 🌙', 'Uhr: ' + night.clock);
+  check(/Dienstschluss|ruh/.test(night.humanTxt) && night.humanOpacity === '0.55', 'Mensch zeigt 🌙 Dienstschluss und ist abgeblendet');
+  check(!/Dienstschluss|ruh/.test(night.botTxt), 'Bot (Fachprüfung) arbeitet nachts');
+  await p.screenshot({ path: SHOTS + '/6b-nacht.png' });
+  await p.click('#btnReset');
+  await p.click(nodeBody('b1')); await p.waitForTimeout(200);
+  check(await p.$$eval('#side .prof', d => d.length) === 2, 'Antragseingang: Profil nach Uhrzeit und Wochentag');
+  const volBefore = await p.evaluate(() => weeklyVolume(byId('b1')));
+  check((await p.textContent('#side')).includes('pro Woche') && (await p.textContent('#side')).includes('außerhalb der Dienstzeit'), 'Wochenvolumen und Anteil außerhalb der Dienstzeit');
+  // Balken 3 Uhr ganz nach oben ziehen
+  const box = await p.$eval('#side .prof[data-key="hours"] svg', e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  const bx = box.x + (30 + 3.5 * (330 / 24)) / 360 * box.w;
+  await p.mouse.move(bx, box.y + box.h * 0.6); await p.mouse.down();
+  await p.mouse.move(bx, box.y + 2, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(150);
+  check(await p.evaluate(() => byId('b1').profile.hours[3]) === 300, 'Ziehen setzt 3 Uhr auf 300 %');
+  check(await p.evaluate(() => weeklyVolume(byId('b1'))) > volBefore, 'Wochenvolumen steigt');
+  check((await p.textContent(nodeBody('b1') + ' ~ text.lbl')).includes('pro Woche'), 'Eingang zeigt Anträge pro Woche');
+  // Ziehen über mehrere Balken (Wochentage) malt alle
+  const dbox = await p.$eval('#side .prof[data-key="days"] svg', e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  const dx = i => dbox.x + (30 + (i + 0.5) * (330 / 7)) / 360 * dbox.w, dy = dbox.y + (14 + (1 - 200 / 300) * (110 - 32)) / 110 * dbox.h;
+  await p.mouse.move(dx(5), dy); await p.mouse.down(); await p.mouse.move(dx(6), dy, { steps: 3 }); await p.mouse.up(); await p.waitForTimeout(150);
+  const we = await p.evaluate(() => byId('b1').profile.days.slice(5));
+  check(we[0] === 200 && we[1] === 200, 'Wochenende per Wischen auf 200 % gemalt: ' + we.join('/'));
+  await p.screenshot({ path: SHOTS + '/6c-profil.png' });
+  await p.selectOption('#profPreset', 'gleich'); await p.waitForTimeout(150);
+  check(await p.evaluate(() => byId('b1').profile.hours.every(v => v === 100) && byId('b1').profile.days.every(v => v === 100)), 'Vorlage „Gleichmäßig“');
+  await p.selectOption('#profPreset', 'behoerde'); await p.waitForTimeout(150);
+
+  console.log('Kalender-Einstellungen');
+  await p.click('#btnReset'); await p.mouse.click(400, 780); await p.waitForTimeout(150);
+  await p.click('[data-calday="5"]');
+  check(await p.evaluate(() => model.settings.calendar.workDays[5]) === 1, 'Samstag als Arbeitstag');
+  await p.click('[data-calday="5"]');
+  await p.fill('[data-cal="workEnd"]', '17:30'); await p.dispatchEvent('[data-cal="workEnd"]', 'change');
+  check(await p.evaluate(() => model.settings.calendar.workEnd) === 17 * 60 + 30, 'Dienstende 17:30');
+  await p.fill('[data-cal="workEnd"]', '16:00'); await p.dispatchEvent('[data-cal="workEnd"]', 'change');
+  await p.uncheck('#calOn'); await p.waitForTimeout(100);
+  check(await p.evaluate(() => !calOn()), 'Kalender ausgeschaltet');
+  await p.click(nodeBody('b1')); await p.waitForTimeout(100);
+  check(await p.$$eval('#side .prof', d => d.length) === 0 && !!(await p.$('#btnCalOn')), 'Ohne Kalender: Hinweis statt Profil');
+  await p.click('#btnCalOn'); await p.waitForTimeout(100);
+  check(await p.evaluate(() => calOn()) && await p.$$eval('#side .prof', d => d.length) === 2, 'Kalender über den Eingang eingeschaltet');
+
   console.log('Bearbeiten: hinzufügen, verbinden, löschen');
   await p.click('[data-add="activity"]');
   const newId = await p.evaluate(() => sel.id);
@@ -147,6 +202,17 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.setInputFiles('#fileIn', tmp); await p.waitForTimeout(300);
   check(await p.$eval('#scenario', s => s.value) === 'fertigung' && await p.evaluate(() => model.objects[0].name) === 'Importiert', 'Import wechselt ins Szenario der Datei');
   check(p.errors.length === 0, 'keine Fehler in der Konsole (Desktop)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('Übernahme alter Behörden-Modelle');
+  p = await newPage(browser);
+  await p.evaluate(() => {
+    const old = SimScenarios.behoerde.example(); delete old.version; old.settings.calendar = undefined; old.objects[0].name = 'Alt';
+    localStorage.setItem('flusssim-modell:behoerde', JSON.stringify(old));
+  });
+  await p.reload(); await p.waitForTimeout(300);
+  check(await p.evaluate(() => model.version === 2 && calOn() && !!localStorage.getItem('flusssim-modell:behoerde:v1')), 'Altes Modell gesichert, neues Beispiel mit Kalender geladen');
+  check(p.errors.length === 0, 'keine Fehler bei der Übernahme');
   await p.context().close();
 
   console.log('iPhone');

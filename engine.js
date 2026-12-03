@@ -51,6 +51,66 @@
     return (h ^ (h >>> 15)) >>> 0 || 1;
   }
 
+  // --- Kalender: t = 0 ist Montag 00:00, Zeiteinheit Minuten ---
+  const DAY = 1440, WEEK = 7 * DAY;
+  const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  class Calendar {
+    constructor(c) {
+      this.ws = Math.max(0, Math.min(DAY, +c.workStart || 0));
+      this.we = Math.max(this.ws, Math.min(DAY, c.workEnd == null ? DAY : +c.workEnd));
+      this.days = (c.workDays || [1, 1, 1, 1, 1, 0, 0]).map(Boolean);
+      this.none = this.we <= this.ws || !this.days.some(Boolean);
+    }
+    dow(t) { return Math.floor(t / DAY) % 7; }
+    onDuty(t) { const tod = t - Math.floor(t / DAY) * DAY; return !this.none && this.days[this.dow(t)] && tod >= this.ws && tod < this.we; }
+    // nächster Dienstbeginn ab t (t selbst, wenn im Dienst)
+    nextStart(t) {
+      if (this.none) return Infinity;
+      if (this.onDuty(t)) return t;
+      const d0 = Math.floor(t / DAY);
+      for (let k = 0; k <= 8; k++) {
+        const d = d0 + k, s = d * DAY + this.ws;
+        if (this.days[d % 7] && s >= t) return s;
+      }
+      return Infinity;
+    }
+    // Dienstzeit zwischen a und b
+    between(a, b) {
+      if (b <= a || this.none) return 0;
+      let sum = 0;
+      for (let d = Math.floor(a / DAY); d * DAY < b; d++) {
+        if (!this.days[d % 7]) continue;
+        const s = Math.max(a, d * DAY + this.ws), e = Math.min(b, d * DAY + this.we);
+        if (e > s) sum += e - s;
+      }
+      return sum;
+    }
+    // Zeitpunkt, an dem d Minuten Dienstzeit ab t erledigt sind (Arbeit ruht außerhalb der Dienstzeit)
+    addWork(t, d) {
+      if (this.none) return Infinity;
+      for (let guard = 0; guard < 100000; guard++) {
+        t = this.nextStart(t);
+        const end = Math.floor(t / DAY) * DAY + this.we, avail = end - t;
+        if (d <= avail) return t + d;
+        d -= avail; t = end;
+      }
+      return Infinity;
+    }
+  }
+  // Aufkommens-Faktor einer Quelle nach Uhrzeit und Wochentag (Profilwerte in %)
+  function profileFactor(p, t) {
+    const h = Math.floor((t % DAY) / 60), d = Math.floor(t / DAY) % 7;
+    return (p.hours[h] ?? 100) / 100 * (p.days[d] ?? 100) / 100;
+  }
+  function profileMax(p) { return Math.max(...p.hours) / 100 * Math.max(...p.days) / 100; }
+  // erwartete Ankünfte pro Woche
+  function weeklyVolume(o) {
+    const mean = +o.dist.a || 1;
+    if (!o.profile) return WEEK / mean * Math.max(1, +o.batch || 1);
+    const hs = o.profile.hours.reduce((a, v) => a + v / 100, 0), ds = o.profile.days.reduce((a, v) => a + v / 100, 0);
+    return hs * ds * 60 / mean * Math.max(1, +o.batch || 1);
+  }
+
   // Bots verkürzen die Bearbeitungszeit um den Effizienzfaktor (in %)
   function timeFactor(o) {
     if (o.worker !== 'bot') return 1;
@@ -91,6 +151,7 @@
       this.warmup = +opts.warmup || 0;
       this.seed = (opts.seed >>> 0) || 1;
       this.onMove = opts.onMove || null;
+      this.cal = opts.calendar && opts.calendar.on ? new Calendar(opts.calendar) : null;
       this.t = 0; this.seq = 0; this.events = new Heap();
       this.itemSeq = 0; this.collecting = this.warmup <= 0;
       this.wip = 0; this.wipArea = 0; this.wipLast = 0; this.statStart = 0;
@@ -107,13 +168,23 @@
       }
       for (const n of Object.values(this.nodes)) n.reset(0);
       for (const n of Object.values(this.nodes)) if (n.type === 'source') n.scheduleNext();
+      // Dienstbeginn: Arbeitsplätze holen sich wieder Arbeit
+      if (this.cal) for (const n of Object.values(this.nodes)) if (n.type === 'activity') {
+        const shift = () => {
+          this.notifyUpstream(n);
+          const nxt = this.cal.nextStart(Math.floor(this.t / DAY) * DAY + DAY);
+          if (nxt <= this.duration) this.at(nxt, shift);
+        };
+        const first = this.cal.nextStart(0);
+        if (first <= this.duration) this.at(first, shift);
+      }
       if (this.warmup > 0) this.at(this.warmup, () => this.resetStats());
       // Zeitreihe: Arbeitsvorrat je Warteschlange + Bestand im System
       this.series = null;
       if (opts.record) {
         const qs = Object.values(this.nodes).filter(n => n.type === 'queue');
         this.series = { t: [], wip: [], q: Object.fromEntries(qs.map(n => [n.id, []])) };
-        const step = Math.max(this.duration / 300, 1e-6);
+        const step = Math.max(this.duration / (this.cal ? 600 : 300), 1e-6);
         const sampleFn = () => {
           this.series.t.push(this.t); this.series.wip.push(this.wip);
           for (const n of qs) this.series.q[n.id].push(n.items.length);
@@ -189,8 +260,27 @@
       if (o.type === 'source') return Object.assign(base, {
         reset() { this.created = 0; this.lost = 0; },
         scheduleNext() {
-          const dt = sample(o.dist, this.rnd);
-          sim.at(sim.t + dt, () => this.arrive());
+          const p = sim.cal && o.profile ? o.profile : null;
+          if (!p) { sim.at(sim.t + sample(o.dist, this.rnd), () => this.arrive()); return; }
+          const max = profileMax(p);
+          if (!(max > 0)) return;
+          let t = sim.t;
+          if (o.dist.type === 'exp') {
+            // inhomogener Poisson-Prozess per Ausdünnung: exakt für zeitabhängige Raten
+            for (let i = 0; i < 1e6; i++) {
+              t += sample({ type: 'exp', a: (+o.dist.a || 1) / max }, this.rnd);
+              if (t > sim.duration) return;
+              if (this.rnd() * max < profileFactor(p, t)) break;
+            }
+          } else {
+            const dt = sample(o.dist, this.rnd);
+            for (let i = 0; i < 2000; i++) {
+              const f = profileFactor(p, t);
+              if (f > 0) { t += dt / f; break; }
+              t = (Math.floor(t / 60) + 1) * 60;   // zur nächsten Stunde mit Aufkommen springen
+            }
+          }
+          sim.at(t, () => this.arrive());
         },
         arrive() {
           const n = Math.max(1, Math.round(+o.batch || 1));
@@ -234,21 +324,26 @@
 
       if (o.type === 'activity') return Object.assign(base, {
         servers: Math.max(1, Math.round(+o.servers || 1)), working: 0, blocked: [],
-        worker: o.worker === 'bot' ? 'bot' : 'mensch',
+        worker: ['bot', 'extern'].includes(o.worker) ? o.worker : 'mensch',
         factor: timeFactor(o),
+        // Menschen arbeiten nur in der Dienstzeit, Bots und externe Wartezeiten rund um die Uhr
+        shifted() { return !!sim.cal && this.worker === 'mensch'; },
+        onDuty(t = sim.t) { return !this.shifted() || sim.cal.onDuty(t); },
         tick() {
-          const dt = sim.t - this.last;
-          this.busyArea += this.working * dt; this.blockArea += this.blocked.length * dt; this.last = sim.t;
+          const dt = this.shifted() ? sim.cal.between(this.last, sim.t) : sim.t - this.last;
+          this.busyArea += this.working * dt; this.blockArea += this.blocked.length * dt;
+          this.availArea += this.servers * dt; this.last = sim.t;
         },
-        reset(t) { this.busyArea = 0; this.blockArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; },
-        canAccept() { return this.working + this.blocked.length < this.servers; },
+        reset(t) { this.busyArea = 0; this.blockArea = 0; this.availArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; },
+        canAccept() { return this.working + this.blocked.length < this.servers && this.onDuty(); },
         accept(item) {
           this.tick(); this.working++; this.started++;
-          const d = sample(o.dist, this.rnd) * this.factor; item.actStart = sim.t;
-          sim.at(sim.t + d, () => this.finish(item));
+          const d = sample(o.dist, this.rnd) * this.factor; item.actStart = sim.t; item.procD = d;
+          const end = this.shifted() ? sim.cal.addWork(sim.t, d) : sim.t + d;
+          if (isFinite(end)) sim.at(end, () => this.finish(item));
         },
         finish(item) {
-          this.tick(); this.working--; this.done++; this.procSum += sim.t - item.actStart;
+          this.tick(); this.working--; this.done++; this.procSum += item.procD;
           if (sim.route(this, item)) sim.notifyUpstream(this);
           else { this.blocked.push(item); }
         },
@@ -288,8 +383,9 @@
           r['Ø Wartezeit'] = n.left ? n.waitSum / n.left : 0; r['Max. Wartezeit'] = n.waitMax;
         }
         if (n.type === 'activity') {
-          r['Auslastung %'] = 100 * n.busyArea / (T * n.servers);
-          r['Blockiert %'] = 100 * n.blockArea / (T * n.servers);
+          const avail = n.availArea || 1e-9;
+          r['Auslastung %'] = n.availArea ? 100 * n.busyArea / avail : 0;
+          r['Blockiert %'] = n.availArea ? 100 * n.blockArea / avail : 0;
           r['Leerlauf %'] = Math.max(0, 100 - r['Auslastung %'] - r['Blockiert %']);
           r['Bearbeitet'] = n.done; r['Ø Bearbeitungszeit'] = n.done ? n.procSum / n.done : 0;
         }
@@ -364,6 +460,7 @@
     return { mean: m, lo: m - h, hi: m + h, significant: n > 1 && (m - h > 0 || m + h < 0) };
   }
 
-  global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials, pairedDiff, timeFactor };
+  global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials, pairedDiff, timeFactor,
+    Calendar, profileFactor, weeklyVolume, DAY, WEEK, WEEKDAYS };
   if (typeof module !== 'undefined') module.exports = global.SimEngine;
 })(typeof window !== 'undefined' ? window : globalThis);

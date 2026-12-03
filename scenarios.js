@@ -4,6 +4,20 @@
 
   const L = (from, to, weight = 100) => ({ from, to, weight });
 
+  // Aufkommensprofile (Werte in % des Grundaufkommens) – auch als Vorlagen im Editor
+  const PROFILES = {
+    behoerde: { label: 'Behörde typisch (Vormittag stark, online abends)',
+      hours: [5, 5, 5, 5, 5, 5, 20, 40, 160, 180, 180, 170, 120, 150, 150, 130, 80, 60, 50, 50, 40, 30, 15, 10],
+      days: [130, 110, 100, 110, 90, 25, 15] },
+    gleich: { label: 'Gleichmäßig rund um die Uhr', hours: Array(24).fill(100), days: Array(7).fill(100) },
+    buero: { label: 'Nur zu Bürozeiten (Mo–Fr 8–16 Uhr)',
+      hours: Array.from({ length: 24 }, (_, h) => (h >= 8 && h < 16 ? 100 : 0)), days: [100, 100, 100, 100, 100, 0, 0] },
+    online: { label: 'Online-Portal (abends und am Wochenende stark)',
+      hours: [20, 10, 5, 5, 5, 10, 30, 60, 80, 90, 90, 90, 100, 90, 90, 90, 100, 130, 160, 180, 170, 140, 90, 50],
+      days: [100, 90, 90, 90, 100, 130, 140] },
+  };
+  const OFFICE = { on: true, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
+
   const SCENARIOS = {
     allgemein: {
       label: 'Allgemein',
@@ -32,14 +46,16 @@
       worker: { mensch: 'Sachbearbeitung (Mensch)', bot: 'Bot / KI', extern: 'Externe Wartezeit' },
       item: 'Antrag', items: 'Anträge',
       example: () => ({
-        settings: { duration: 9600, warmup: 960, unit: 'Minuten', seed: 1, trials: 20, dayLength: 480 },
+        settings: { duration: 40320, warmup: 10080, unit: 'Minuten', seed: 1, trials: 20, dayLength: 0, calendar: { ...OFFICE } },
+        version: 2,
         objects: [
-          { id: 'b1', type: 'source', name: 'Anträge', x: 20, y: 160, dist: { type: 'exp', a: 11 }, routing: 'erste' },
+          { id: 'b1', type: 'source', name: 'Anträge', x: 20, y: 160, dist: { type: 'exp', a: 30 }, routing: 'erste',
+            profile: { hours: [...PROFILES.behoerde.hours], days: [...PROFILES.behoerde.days] } },
           { id: 'b2', type: 'queue', name: 'Posteingang', x: 210, y: 160, capacity: 0, routing: 'erste' },
           { id: 'b3', type: 'activity', name: 'Scannen & Erfassen', x: 400, y: 160, servers: 1, dist: { type: 'dreieck', a: 4, b: 7, c: 10 }, routing: 'erste', worker: 'mensch', efficiency: 80 },
           { id: 'b4', type: 'queue', name: 'Korb: Prüfung', x: 590, y: 160, capacity: 0, routing: 'erste' },
           { id: 'b5', type: 'activity', name: 'Vollständigkeit', x: 780, y: 160, servers: 1, dist: { type: 'dreieck', a: 5, b: 8, c: 13 }, routing: 'prozent', worker: 'mensch', efficiency: 80 },
-          { id: 'b6', type: 'activity', name: 'Nachforderung', x: 980, y: 290, servers: 100, dist: { type: 'exp', a: 960 }, routing: 'erste', worker: 'extern' },
+          { id: 'b6', type: 'activity', name: 'Nachforderung', x: 980, y: 290, servers: 100, dist: { type: 'exp', a: 2880 }, routing: 'erste', worker: 'extern' },
           { id: 'b7', type: 'queue', name: 'Korb: Fachprüfung', x: 780, y: 420, capacity: 0, routing: 'erste' },
           { id: 'b8', type: 'activity', name: 'Fachprüfung', x: 590, y: 420, servers: 3, dist: { type: 'normal', a: 32, b: 8 }, routing: 'erste', worker: 'mensch', efficiency: 60 },
           { id: 'b9', type: 'queue', name: 'Korb: Bescheid', x: 400, y: 420, capacity: 0, routing: 'erste' },
@@ -73,5 +89,7 @@
   };
 
   global.SimScenarios = SCENARIOS;
+  global.SimProfiles = PROFILES;
+  Object.defineProperty(SCENARIOS, 'PROFILES', { value: PROFILES, enumerable: false });
   if (typeof module !== 'undefined') module.exports = SCENARIOS;
 })(typeof window !== 'undefined' ? window : globalThis);
