@@ -151,7 +151,7 @@
     <button id="btnPlay" class="primary">▶ Start</button>
     <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
     <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
-    <span id="clock">bereit</span>
+    <span id="clock">bereit · v1.0</span>
   </div>
   <div class="grp">
     <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
@@ -189,8 +189,8 @@
   <aside id="side"></aside>
 </main>
 
-<script src="engine.js"></script>
-<script src="scenarios.js"></script>
+<script src="engine.js?v=1.0"></script>
+<script src="scenarios.js?v=1.0"></script>
 <script>
 'use strict';
 const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS } = SimEngine;
@@ -1661,7 +1661,7 @@ function stopSim(clear) {
   playing = false; $('#btnPlay').textContent = '▶ Start'; $('#btnPlay').classList.add('primary');
   if (clear) {
     sim = null; lastResults = null; lastTrials = null; liveSwapped = false;
-    moving.length = 0; gDots.innerHTML = ''; $('#clock').textContent = 'bereit';
+    moving.length = 0; gDots.innerHTML = ''; $('#clock').textContent = `bereit · v${APP_VERSION}`;
     for (const p of gNodes.querySelectorAll('.pile')) p.innerHTML = '';
   }
 }
@@ -1748,7 +1748,18 @@ function fitView() {
 }
 
 load(); buildHeader(); setHint(); render(); renderSide(); requestAnimationFrame(fitView);
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+// Updates: Service Worker ohne HTTP-Cache prüfen; kommt eine neue Version, Seite einmal neu laden
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; save(); location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+  });
+}
 </script>
 </body>
 </html>

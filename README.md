@@ -34,5 +34,6 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 - **Tests:**
   - `node --test simulator/tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
   - `node simulator/tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
+  - `node simulator/tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.
 
 Der Vergleich mit etablierten Anbietern und die Begründung, welche Funktionen eingebaut wurden, stehen in [ANBIETERVERGLEICH.md](ANBIETERVERGLEICH.md).
