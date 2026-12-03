@@ -403,3 +403,58 @@ test('Behörde: Fehlerquoten schmälern den Nutzen der Bots, das Clearing wird b
   assert.ok(withErr.objects.c2['Auslastung %'].mean > 20, 'Clearing ist spürbar ausgelastet');
   assert.ok(withErr.overall['Anteil mit Clearing %'].mean > 20, 'über 20 % der Anträge brauchen Clearing (3+8+15+5 %)');
 });
+
+// ---------- Kosten ----------
+test('Kosten Mensch: Stundensatz × bezahlte Zeit × Plätze + Sachkosten je Fall', () => {
+  const m = line({ arrival: { type: 'fest', a: 10 }, service: { type: 'fest', a: 4 }, servers: 2 });
+  Object.assign(m.objects[2], { costHour: 60, costCase: 1 });
+  const r = new S.Simulation(m, { duration: 600, seed: 1, unit: 'Minuten' }).run();
+  const done = r.objects.w['Bearbeitet'];
+  near(r.objects.w['Kosten'], 2 * 10 * 60 + done * 1, 1e-6, '2 Plätze × 10 h × 60 € + 1 € je Fall');
+  near(r.overall['Kosten je Fall'], r.overall['Kosten gesamt'] / r.overall['Durchsatz gesamt'], 1e-9, 'Kosten je Fall');
+});
+
+test('Kosten Mensch mit Kalender: nur die Dienstzeit wird bezahlt', () => {
+  const m = line({ arrival: { type: 'exp', a: 60 }, service: { type: 'fest', a: 5 } });
+  m.objects[2].costHour = 50;
+  const cal = { on: true, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
+  const r = new S.Simulation(m, { duration: S.WEEK, seed: 1, calendar: cal }).run();
+  near(r.objects.w['Kosten'], 5 * 8 * 50, 1e-6, '5 Tage × 8 h × 50 €');
+});
+
+test('Kosten Bot: Monatssatz rund um die Uhr + Kosten je Fall; Stunden als Zeiteinheit', () => {
+  const m = line({ arrival: { type: 'fest', a: 0.5 }, service: { type: 'fest', a: 0.2 }, worker: 'bot', efficiency: 50 });
+  Object.assign(m.objects[2], { botMonth: 730, botCase: 0.5, costHour: 999 });
+  const r = new S.Simulation(m, { duration: 100, seed: 1, unit: 'Stunden' }).run();
+  const done = r.objects.w['Bearbeitet'];
+  near(r.objects.w['Kosten'], 100 * 1 + done * 0.5, 1e-6, '730 €/Monat = 1 €/h, Personalsatz zählt beim Bot nicht');
+  assert.equal(S.hoursPerUnit('Sekunden'), 1 / 3600);
+  assert.equal(S.hoursPerUnit('Tage'), 24);
+});
+
+test('Kosten zählen erst nach der Aufwärmphase', () => {
+  const m = line({ arrival: { type: 'fest', a: 10 }, service: { type: 'fest', a: 4 } });
+  m.objects[2].costHour = 60;
+  const r = new S.Simulation(m, { duration: 600, warmup: 300, seed: 1 }).run();
+  near(r.objects.w['Kosten'], 5 * 60, 1e-6, 'nur 5 h nach der Aufwärmphase');
+});
+
+test('Behörde: Beispiel hat Kostensätze; Bot in der Fachprüfung senkt Kosten je Bescheid', () => {
+  const m = SC.behoerde.example(), o = optsOf(m);
+  assert.ok(m.objects.filter(x => x.type === 'activity' && x.worker !== 'extern').every(x => x.costHour > 0 && x.botMonth > 0), 'Sätze gesetzt');
+  const base = S.trials(m, o, 8);
+  const b = clone(m); b.objects.find(x => x.id === 'b8').worker = 'bot';
+  const bot = S.trials(b, o, 8);
+  const c = r => r.overall['Kosten je Fall'];
+  assert.ok(c(base).mean > 50 && c(base).mean < 200, 'plausible Kosten je Bescheid: ' + c(base).mean);
+  const d = S.pairedDiff(base.runs, bot.runs, r => r.overall['Kosten je Fall']);
+  assert.ok(d.significant && d.mean < 0, 'Bot spart Kosten');
+});
+
+test('withCosts ergänzt fehlende Sätze, ohne vorhandene zu überschreiben', () => {
+  const m = { objects: [{ type: 'activity', costHour: 10 }, { type: 'queue' }] };
+  SC.withCosts(m, { costHour: 50, botMonth: 900, botCase: 0.1 });
+  assert.equal(m.objects[0].costHour, 10);
+  assert.equal(m.objects[0].botMonth, 900);
+  assert.equal(m.objects[1].costHour, undefined);
+});

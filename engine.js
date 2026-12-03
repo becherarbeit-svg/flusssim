@@ -118,6 +118,18 @@
     return 1 - eff / 100;
   }
 
+  // Kosten: Stundensätze in Simulationszeit umrechnen
+  const HOURS_PER_UNIT = { Minuten: 1 / 60, Minute: 1 / 60, min: 1 / 60, Sekunden: 1 / 3600, s: 1 / 3600, Stunden: 1, h: 1, Tage: 24, d: 24 };
+  function hoursPerUnit(unit) { return HOURS_PER_UNIT[String(unit || 'Minuten').trim()] ?? 1 / 60; }
+  const MONTH_HOURS = 730;   // Ø Stunden pro Monat (365 × 24 / 12)
+  // Kosten eines Arbeitsplatzes: bezahlte Zeit × Satz + Kosten je Fall
+  function activityCost(o, paidUnits, done, unit) {
+    const h = paidUnits * hoursPerUnit(unit);
+    if (o.worker === 'bot') return h * (+o.botMonth || 0) / MONTH_HOURS + done * (+o.botCase || 0);
+    if (o.worker === 'extern') return done * (+o.costCase || 0);
+    return h * (+o.costHour || 0) + done * (+o.costCase || 0);
+  }
+
   // --- Ereignisliste (binärer Heap) ---
   class Heap {
     constructor() { this.a = []; }
@@ -151,6 +163,7 @@
       this.warmup = +opts.warmup || 0;
       this.seed = (opts.seed >>> 0) || 1;
       this.onMove = opts.onMove || null;
+      this.unit = opts.unit || 'Minuten';
       this.cal = opts.calendar && opts.calendar.on ? new Calendar(opts.calendar) : null;
       this.t = 0; this.seq = 0; this.events = new Heap();
       this.itemSeq = 0; this.collecting = this.warmup <= 0;
@@ -344,7 +357,7 @@
       if (o.type === 'activity') return Object.assign(base, {
         servers: Math.max(1, Math.round(+o.servers || 1)), working: 0, blocked: [],
         worker: ['bot', 'extern'].includes(o.worker) ? o.worker : 'mensch',
-        clearing: !!o.clearing,
+        clearing: !!o.clearing, o,
         rndErr: mulberry32(hashSeed(sim.seed + 2027, o.id)),
         factor: timeFactor(o),
         // Menschen arbeiten nur in der Dienstzeit, Bots und externe Wartezeiten rund um die Uhr
@@ -401,7 +414,7 @@
       this.tickWip();
       const T = Math.max(1e-9, this.t - this.statStart);
       const res = { time: this.t, period: T, objects: {}, overall: {} };
-      let out = 0, sum = 0, cnt = 0, clr = 0;
+      let out = 0, sum = 0, cnt = 0, clr = 0, cost = 0;
       for (const n of Object.values(this.nodes)) {
         const r = { name: n.name, type: n.type };
         if (n.type === 'source') { r['Erzeugt'] = n.created; r['Abgewiesen'] = n.lost; }
@@ -416,6 +429,8 @@
           r['Leerlauf %'] = Math.max(0, 100 - r['Auslastung %'] - r['Blockiert %']);
           r['Bearbeitet'] = n.done; r['Ø Bearbeitungszeit'] = n.done ? n.procSum / n.done : 0;
           if (n.errors || n.worker === 'bot') r['Klärfälle'] = n.errors;
+          r['Kosten'] = activityCost({ ...n.o, worker: n.worker }, n.availArea, n.done, this.unit);
+          cost += r['Kosten'];
         }
         if (n.type === 'sink') {
           r['Fertig'] = n.count; r['Ø Durchlaufzeit'] = n.sum && n.count ? n.sum / n.count : 0;
@@ -430,6 +445,8 @@
       res.overall['Ø Bestand im System'] = this.wipArea / T;
       res.overall['Bestand am Ende'] = this.wip;
       res.overall['Anteil mit Clearing %'] = cnt ? 100 * clr / cnt : 0;
+      res.overall['Kosten gesamt'] = cost;
+      res.overall['Kosten je Fall'] = out ? cost / out : 0;
       let best = null;
       for (const id in res.objects) {
         const r = res.objects[id];
@@ -497,6 +514,7 @@
   }
 
   global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials, pairedDiff, timeFactor,
+    activityCost, hoursPerUnit, MONTH_HOURS,
     Calendar, profileFactor, weeklyVolume, DAY, WEEK, WEEKDAYS };
   if (typeof module !== 'undefined') module.exports = global.SimEngine;
 })(typeof window !== 'undefined' ? window : globalThis);

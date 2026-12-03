@@ -24,6 +24,7 @@
       names: { source: 'Eingang', queue: 'Warteschlange', activity: 'Arbeitsplatz', sink: 'Ausgang' },
       worker: { mensch: 'Mensch', bot: 'Automat', extern: 'Wartezeit' },
       item: 'Objekt', items: 'Objekte',
+      costs: { costHour: 50, botMonth: 1000, botCase: 0.2 },
       example: () => ({
         settings: { duration: 480, warmup: 0, unit: 'Minuten', seed: 1, trials: 10, dayLength: 0 },
         objects: [
@@ -45,6 +46,8 @@
       names: { source: 'Antragseingang', queue: 'Posteingang', activity: 'Sachbearbeitung', sink: 'Bescheid' },
       worker: { mensch: 'Sachbearbeitung (Mensch)', bot: 'Bot / KI', extern: 'Externe Wartezeit' },
       item: 'Antrag', items: 'Anträge',
+      // Vollkosten Sachbearbeitung je Stunde, Bot-Lizenz/Betrieb je Monat, Kosten je Bot-Fall (z. B. KI-Aufruf)
+      costs: { costHour: 65, botMonth: 800, botCase: 0.3 },
       example: () => ({
         settings: { duration: 40320, warmup: 10080, unit: 'Minuten', seed: 1, trials: 20, dayLength: 0, calendar: { ...OFFICE } },
         version: 3,
@@ -55,7 +58,7 @@
           { id: 'b3', type: 'activity', name: 'Scannen & Erfassen', x: 400, y: 160, servers: 1, dist: { type: 'dreieck', a: 4, b: 7, c: 10 }, routing: 'erste', worker: 'mensch', efficiency: 80, errorRate: 3 },
           { id: 'b4', type: 'queue', name: 'Korb: Prüfung', x: 590, y: 160, capacity: 0, routing: 'erste' },
           { id: 'b5', type: 'activity', name: 'Vollständigkeit', x: 780, y: 160, servers: 1, dist: { type: 'dreieck', a: 5, b: 8, c: 13 }, routing: 'prozent', worker: 'mensch', efficiency: 80, errorRate: 8 },
-          { id: 'b6', type: 'activity', name: 'Nachforderung', x: 980, y: 320, servers: 100, dist: { type: 'exp', a: 2880 }, routing: 'erste', worker: 'extern' },
+          { id: 'b6', type: 'activity', name: 'Nachforderung', x: 980, y: 320, servers: 100, dist: { type: 'exp', a: 2880 }, routing: 'erste', worker: 'extern', costCase: 1.5 },
           { id: 'b7', type: 'queue', name: 'Korb: Fachprüfung', x: 780, y: 480, capacity: 0, routing: 'erste' },
           { id: 'b8', type: 'activity', name: 'Fachprüfung', x: 590, y: 480, servers: 3, dist: { type: 'normal', a: 32, b: 8 }, routing: 'erste', worker: 'mensch', efficiency: 60, errorRate: 15 },
           { id: 'b9', type: 'queue', name: 'Korb: Bescheid', x: 400, y: 480, capacity: 0, routing: 'erste' },
@@ -76,6 +79,7 @@
       names: { source: 'Rohmaterial', queue: 'Puffer', activity: 'Station', sink: 'Versand' },
       worker: { mensch: 'Werker:in', bot: 'Roboter', extern: 'Wartezeit' },
       item: 'Teil', items: 'Teile',
+      costs: { costHour: 45, botMonth: 2500, botCase: 0.05 },
       example: () => ({
         settings: { duration: 2400, warmup: 240, unit: 'Minuten', seed: 1, trials: 10, dayLength: 0 },
         objects: [
@@ -91,6 +95,19 @@
       }),
     },
   };
+
+  // Kostensätze des Szenarios bei Arbeitsplätzen ergänzen, wo noch keine stehen
+  function withCosts(m, costs) {
+    for (const o of m.objects) if (o.type === 'activity') {
+      if (o.costHour == null) o.costHour = costs.costHour;
+      if (o.botMonth == null) o.botMonth = costs.botMonth;
+      if (o.botCase == null) o.botCase = costs.botCase;
+      if (o.costCase == null) o.costCase = 0;
+    }
+    return m;
+  }
+  for (const sc of Object.values(SCENARIOS)) { const ex = sc.example; sc.example = () => withCosts(ex(), sc.costs); }
+  Object.defineProperty(SCENARIOS, 'withCosts', { value: withCosts, enumerable: false });
 
   global.SimScenarios = SCENARIOS;
   global.SimProfiles = PROFILES;
