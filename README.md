@@ -2,7 +2,9 @@
 
 FlussSim simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
 
-**App öffnen:** https://becherarbeit-svg.github.io/notizen/simulator/
+**App öffnen:** https://becherarbeit-svg.github.io/flusssim/
+
+FlussSim ist eine eigenständige App mit eigenem Repository; die frühere Adresse unter `notizen/simulator/` leitet hierher weiter.
 
 Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bildschirm“ wählen. Danach startet FlussSim wie eine App und funktioniert auch offline.
 
@@ -27,13 +29,15 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 
 ## Technik
 
+Alle Dateien liegen im Hauptverzeichnis, GitHub Pages veröffentlicht den Zweig `main` direkt. `npm test` führt alle Tests aus.
+
 - **Dateien:**
   - `engine.js` enthält die Simulations-Engine: ereignisdiskret, mit Kalender, Kosten und Statistik.
   - `scenarios.js` enthält die Szenarien Behörde, Fertigung und Allgemein mit ihren Beispielen.
   - `index.html` enthält die Oberfläche. Die App kommt ohne Abhängigkeiten aus und läuft offline als PWA (`sw.js`, `manifest.json`).
 - **Tests:**
-  - `node --test simulator/tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
-  - `node simulator/tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
-  - `node simulator/tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.
+  - `node --test tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
+  - `node tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
+  - `node tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.
 
 Der Vergleich mit etablierten Anbietern und die Begründung, welche Funktionen eingebaut wurden, stehen in [ANBIETERVERGLEICH.md](ANBIETERVERGLEICH.md).

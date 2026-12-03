@@ -1,5 +1,5 @@
 // Oberflächentest im echten Browser (Playwright/Chromium).
-// Ausführen: node simulator/tests/ui.test.js [Ordner-für-Screenshots]
+// Ausführen: node tests/ui.test.js [Ordner-für-Screenshots]
 'use strict';
 const path = require('path');
 const fs = require('fs');

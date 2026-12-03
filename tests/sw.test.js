@@ -1,5 +1,5 @@
 // Prüft, dass ein Update sofort ankommt (Service Worker + Browser-Cache wie bei GitHub Pages).
-// Ausführen: node simulator/tests/sw.test.js
+// Ausführen: node tests/sw.test.js
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
@@ -7,7 +7,7 @@ const ROOT = path.resolve(__dirname, '..');
 let version = 'A';
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
-  let f = path.join(ROOT, decodeURIComponent(u.pathname.replace(/^\/simulator\//, '/')));
+  let f = path.join(ROOT, decodeURIComponent(u.pathname.replace(/^\/flusssim\//, '/')));
   if (f.endsWith('/')) f += 'index.html';
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
   let body = fs.readFileSync(f);
@@ -20,7 +20,7 @@ const server = http.createServer((req, res) => {
 let failed = 0;
 const check = (c, m) => { console.log((c ? '  ✓ ' : '  ✗ ') + m); if (!c) failed++; };
 server.listen(0, '127.0.0.1', async () => {
-  const url = `http://127.0.0.1:${server.address().port}/simulator/`;
+  const url = `http://127.0.0.1:${server.address().port}/flusssim/`;
   const browser = await chromium.launch(), ctx = await browser.newContext(), p = await ctx.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto(url); await p.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 10000 });

@@ -1,0 +1,9 @@
+{
+  "name": "flusssim",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FlussSim – Prozesssimulation im Browser",
+  "scripts": {
+    "test": "node --test tests/engine.test.js && node tests/sw.test.js && node tests/ui.test.js"
+  }
+}

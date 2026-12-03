@@ -1,4 +1,4 @@
-// Tests für Engine und Szenarien. Ausführen: node --test simulator/tests/
+// Tests für Engine und Szenarien. Ausführen: node --test tests/
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
