@@ -2,7 +2,15 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="FlussSim">
+<meta name="theme-color" content="#2563eb">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
 <title>FlussSim – Prozesssimulation</title>
 <style>
   :root { --bg:#f4f5f7; --panel:#fff; --text:#1f2328; --muted:#6b7280; --line:#d0d4da; --accent:#2563eb;
@@ -11,9 +19,9 @@
     :root { --bg:#111418; --panel:#1b1f24; --text:#e6e8eb; --muted:#9aa3ad; --line:#353b43; --idle:#475569; }
   }
   * { box-sizing:border-box; }
-  html, body { margin:0; height:100%; font-family:system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
+  html, body { margin:0; height:100%; overscroll-behavior:none; -webkit-tap-highlight-color:transparent; font-family:system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); font-size:14px; }
   body { display:flex; flex-direction:column; }
-  header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:8px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+  header { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 10px) 8px calc(env(safe-area-inset-left) + 10px); background:var(--panel); border-bottom:1px solid var(--line); }
   header h1 { font-size:16px; margin:0 8px 0 0; }
   .grp { display:flex; gap:4px; align-items:center; padding-right:8px; border-right:1px solid var(--line); }
   .grp:last-child { border:none; }
@@ -48,9 +56,21 @@
   .linkhit { stroke:transparent; stroke-width:14; fill:none; cursor:pointer; }
   .lbl { fill:var(--muted); font-size:11px; }
   .bar { display:flex; height:10px; border-radius:4px; overflow:hidden; background:var(--idle); width:120px; }
+  #btnPanel { display:none; }
   @media (max-width: 760px) {
+    body { font-size:15px; }
+    header { flex-wrap:nowrap; overflow-x:auto; -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+    header::-webkit-scrollbar { display:none; }
+    header > * { flex-shrink:0; }
+    header h1 { display:none; }
+    button { padding:9px 12px; }
+    #btnPanel { display:inline-block; }
     main { flex-direction:column; }
-    aside { width:auto; height:42%; border-left:none; border-top:1px solid var(--line); }
+    aside { width:auto; height:45%; border-left:none; border-top:1px solid var(--line);
+            padding-bottom:calc(env(safe-area-inset-bottom) + 12px); }
+    body.panelHidden aside { display:none; }
+    label.f input, label.f select, select { font-size:16px; } /* verhindert Auto-Zoom in iOS */
+    .hint { bottom:auto; top:8px; }
   }
 </style>
 </head>
@@ -66,6 +86,8 @@
   <div class="grp">
     <button id="btnLink" title="Zwei Objekte nacheinander antippen, um sie zu verbinden">↗ Verbinden</button>
     <button id="btnDel" title="Auswahl löschen (Entf)">🗑</button>
+    <button id="btnFit" title="Ganzes Modell einpassen">⤢</button>
+    <button id="btnPanel" title="Eigenschaften ein-/ausblenden">☰</button>
   </div>
   <div class="grp">
     <button id="btnPlay" class="primary">▶ Start</button>
@@ -286,8 +308,27 @@ function renderDots(now) {
 let drag = null;
 function toWorld(e) { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.k, (e.clientY - r.top - view.y) / view.k]; }
 
+const pts = new Map();
+svg.addEventListener('pointerdown', e => {
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pts.size === 2) {
+    if (drag && drag.moved) save();
+    const [a, b] = [...pts.values()], r = svg.getBoundingClientRect();
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    drag = { type: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, k0: view.k,
+             wx: (mx - view.x) / view.k, wy: (my - view.y) / view.k };
+  }
+}, true);
+function pointerEnd(e) {
+  pts.delete(e.pointerId);
+  if (drag && drag.type === 'pinch') { if (pts.size < 2) drag = null; return; }
+  if (drag && drag.moved) save();
+  drag = null;
+}
+
 function nodeDown(e, o) {
   e.stopPropagation();
+  if (pts.size > 1) return;
   if (linkMode) {
     if (!linkFrom) { linkFrom = o.id; setHint('Jetzt das Ziel antippen'); }
     else if (linkFrom !== o.id) {
@@ -310,19 +351,29 @@ function nodeDown(e, o) {
 }
 
 svg.addEventListener('pointerdown', e => {
+  if (pts.size > 1) return;
   if (linkMode) { linkFrom = null; render(); }
   if (sel) { sel = null; render(); renderSide(); }
   drag = { type: 'pan', sx: e.clientX - view.x, sy: e.clientY - view.y };
   svg.setPointerCapture(e.pointerId);
 });
 svg.addEventListener('pointermove', e => {
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (!drag) return;
+  if (drag.type === 'pinch') {
+    if (pts.size < 2) return;
+    const [a, b] = [...pts.values()], r = svg.getBoundingClientRect();
+    const k = Math.min(3, Math.max(0.25, drag.k0 * Math.hypot(a.x - b.x, a.y - b.y) / drag.d0));
+    view.k = k; view.x = (a.x + b.x) / 2 - r.left - drag.wx * k; view.y = (a.y + b.y) / 2 - r.top - drag.wy * k;
+    applyView(); return;
+  }
   if (drag.type === 'pan') { view.x = e.clientX - drag.sx; view.y = e.clientY - drag.sy; applyView(); return; }
   const [wx, wy] = toWorld(e);
   drag.o.x = Math.round((wx - drag.dx) / 10) * 10; drag.o.y = Math.round((wy - drag.dy) / 10) * 10;
   drag.moved = true; render();
 });
-svg.addEventListener('pointerup', () => { if (drag && drag.moved) save(); drag = null; });
+svg.addEventListener('pointerup', pointerEnd);
+svg.addEventListener('pointercancel', pointerEnd);
 svg.addEventListener('wheel', e => {
   e.preventDefault();
   const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -337,7 +388,16 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { linkMode = false; linkFrom = null; $('#btnLink').classList.remove('on'); setHint(); render(); }
 });
 
-function setHint(s) { $('#hint').textContent = s || 'Objekte ziehen zum Verschieben · Hintergrund ziehen zum Schwenken · Mausrad zum Zoomen'; }
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+const DEFAULT_HINT = TOUCH ? 'Objekt ziehen = verschieben · Hintergrund wischen = schwenken · zwei Finger = zoomen'
+  : 'Objekte ziehen zum Verschieben · Hintergrund ziehen zum Schwenken · Mausrad zum Zoomen';
+let hintTimer;
+function setHint(s) {
+  const h = $('#hint'); h.textContent = s || DEFAULT_HINT; h.style.display = '';
+  clearTimeout(hintTimer); if (!s) hintTimer = setTimeout(() => { h.style.display = 'none'; }, 6000);
+}
+$('#btnFit').onclick = fitView;
+$('#btnPanel').onclick = () => { document.body.classList.toggle('panelHidden'); requestAnimationFrame(fitView); };
 
 document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addObject(b.dataset.add));
 $('#btnDel').onclick = deleteSelection;
@@ -537,6 +597,8 @@ $('#fileMenu').onchange = e => {
   if (v === 'new' && confirm('Aktuelles Modell verwerfen?')) { model = emptyModel(); sel = null; changed(); }
   if ((v === 'example' || v === 'example2') && confirm('Beispiel laden? Das aktuelle Modell wird ersetzt.')) { model = examples(v); sel = null; fitView(); changed(); }
   if (v === 'export') {
+    const file = new File([JSON.stringify(model, null, 2)], 'modell.json', { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'FlussSim-Modell' }).catch(() => {}); return; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(model, null, 2)], { type: 'application/json' }));
     a.download = 'modell.json'; a.click(); URL.revokeObjectURL(a.href);
@@ -564,7 +626,8 @@ function fitView() {
   applyView();
 }
 
-load(); render(); renderSide(); requestAnimationFrame(fitView);
+load(); setHint(); render(); renderSide(); requestAnimationFrame(fitView);
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
 </script>
 </body>
 </html>
