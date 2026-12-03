@@ -14,14 +14,14 @@
 <title>FlussSim – Prozesssimulation</title>
 <style>
   :root { --bg:#f4f5f7; --panel:#fff; --text:#1f2328; --muted:#6b7280; --line:#d0d4da; --accent:#2563eb;
-          --src:#16a34a; --q:#d97706; --act:#2563eb; --bot:#0d9488; --ext:#64748b; --sink:#7c3aed;
+          --src:#16a34a; --q:#d97706; --act:#2563eb; --bot:#0d9488; --ext:#64748b; --sink:#7c3aed; --clear:#db2777;
           --busy:#22c55e; --blocked:#ef4444; --idle:#cbd5e1;
           --good:#15803d; --link:#1d4ed8; --warn:#b45309; --crit:#dc2626;
           --paper:#fffdf6; --paper-warn:#fde68a; --paper-crit:#fca5a5; --paper-edge:#a8a29e;
           --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647; }
   @media (prefers-color-scheme: dark) {
     :root { --bg:#111418; --panel:#1b1f24; --text:#e6e8eb; --muted:#9aa3ad; --line:#353b43; --idle:#475569;
-            --good:#4ade80; --link:#93c5fd; --warn:#fbbf24; --crit:#f87171;
+            --good:#4ade80; --link:#93c5fd; --clear:#f472b6; --warn:#fbbf24; --crit:#f87171;
             --paper:#e7e5e4; --paper-warn:#fcd34d; --paper-crit:#f87171; --paper-edge:#57534e;
             --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263; }
   }
@@ -76,6 +76,8 @@
   .node.sel rect.body { stroke-dasharray:5 3; stroke-width:3; }
   .link { stroke:var(--muted); stroke-width:2; fill:none; }
   .link.sel { stroke:var(--accent); stroke-width:3; }
+  .link.err { stroke:var(--crit); stroke-dasharray:6 4; }
+  .errlbl { fill:var(--crit); font-size:11px; font-weight:600; }
   .linkhit { stroke:transparent; stroke-width:16; fill:none; cursor:pointer; }
   .pill { cursor:pointer; }
   .pill rect { stroke-width:1.5; }
@@ -151,6 +153,9 @@
         <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
           <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--muted)"/>
         </marker>
+        <marker id="arrowErr" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--crit)"/>
+        </marker>
       </defs>
       <g id="world"><g id="links"></g><g id="dots"></g><g id="nodes"></g></g>
     </svg>
@@ -211,9 +216,9 @@ function load() {
   let m = null;
   try { m = JSON.parse(localStorage.getItem(storeKey())); } catch { m = null; }
   // Behörde: altes Beispiel ohne Uhrzeit/Wochentag sichern und durch das neue ersetzen
-  if (m && scKey === 'behoerde' && !m.version) {
-    localStorage.setItem(storeKey() + ':v1', JSON.stringify(m)); m = null;
-    setTimeout(() => setHint('Neues Behörden-Beispiel mit Dienstzeiten und Aufkommen nach Uhrzeit geladen', true), 50);
+  if (m && scKey === 'behoerde' && (m.version || 0) < 3) {
+    localStorage.setItem(storeKey() + ':alt', JSON.stringify(m)); m = null;
+    setTimeout(() => setHint('Neues Behörden-Beispiel mit Dienstzeiten, Aufkommensprofil und Clearing geladen', true), 50);
   }
   model = normalize(m && Array.isArray(m.objects) ? m : sc().example());
 }
@@ -258,7 +263,7 @@ const isTimeKey = k => /zeit/i.test(k);
 const KEY_LABEL = {
   behoerde: { 'Erzeugt': 'Eingegangen', 'Abgewiesen': 'Abgewiesen', 'Fertig': 'Bescheide', 'Durchsatz gesamt': 'Erledigte Anträge',
               'Ø Bestand im System': 'Ø Anträge in Bearbeitung', 'Bestand am Ende': 'Offene Anträge am Ende',
-              'Ø Länge': 'Ø Vorrat (Akten)', 'Max. Länge': 'Max. Vorrat (Akten)', 'Aktuell': 'Akten jetzt' },
+              'Anteil mit Clearing %': 'Anteil mit Clearing (%)', 'Klärfälle': 'Klärfälle (ans Clearing)', 'Ø Länge': 'Ø Vorrat (Akten)', 'Max. Länge': 'Max. Vorrat (Akten)', 'Aktuell': 'Akten jetzt' },
 };
 const keyLabel = k => (KEY_LABEL[scKey] || {})[k] || k;
 
@@ -336,17 +341,18 @@ const ICONS = {
          '<circle cx="9" cy="13.5" r="1.5" fill="currentColor"/><circle cx="15" cy="13.5" r="1.5" fill="currentColor"/><path d="M9 17 H15"/>' +
          '<path d="M2 12 V16 M22 12 V16"/>',
   hourglass: '<path d="M6 3 H18 M6 21 H18"/><path d="M7.5 3 C7.5 9 12 10 12 12 C12 14 7.5 15 7.5 21 M16.5 3 C16.5 9 12 10 12 12 C12 14 16.5 15 16.5 21"/>',
+  clearing: '<circle cx="10" cy="10" r="6.5"/><path d="M15 15 L21.5 21.5"/><path d="M10 7 V10.5 M10 13 V13.2"/>',
   decision: '<path d="M5 2 H15 L19 6 V22 H5 Z"/><path d="M8 9 H16 M8 12 H16 M8 15 H12"/><circle cx="16" cy="18" r="3.2" fill="var(--crit)" stroke="var(--crit)"/>',
 };
 const EMOJI = {
-  allgemein: { source: '⇥', queue: '☰', mensch: '👤', bot: '🤖', extern: '⏳', sink: '⇤' },
-  fertigung: { source: '📦', queue: '🗄️', mensch: '👷', bot: '🦾', extern: '⏳', sink: '🚚' },
+  allgemein: { source: '⇥', queue: '☰', mensch: '👤', bot: '🤖', extern: '⏳', clearing: '🔎', sink: '⇤' },
+  fertigung: { source: '📦', queue: '🗄️', mensch: '👷', bot: '🦾', extern: '⏳', clearing: '🔎', sink: '🚚' },
 };
-function iconKey(o) { return o.type === 'activity' ? (o.worker || 'mensch') : o.type; }
+function iconKey(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'clearing' : o.worker || 'mensch') : o.type; }
 function drawIcon(g, o, color) {
   const k = iconKey(o);
   if (scKey === 'behoerde') {
-    const name = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'robot', extern: 'hourglass', sink: 'decision' }[k];
+    const name = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'robot', extern: 'hourglass', clearing: 'clearing', sink: 'decision' }[k];
     const ig = el('g', { transform: 'translate(12,8)', fill: 'none', stroke: color, 'stroke-width': 1.8,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, g);
     ig.innerHTML = ICONS[name];
@@ -355,7 +361,7 @@ function drawIcon(g, o, color) {
     t.textContent = EMOJI[scKey][k];
   }
 }
-function nodeColor(o) { return o.type === 'activity' ? WORKER_COLOR[o.worker || 'mensch'] : TYPE_COLOR[o.type]; }
+function nodeColor(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'var(--clear)' : WORKER_COLOR[o.worker || 'mensch']) : TYPE_COLOR[o.type]; }
 
 function subtitle(o) {
   const it = sc().items;
@@ -363,8 +369,11 @@ function subtitle(o) {
   if (o.type === 'source') return o.dist.type === 'exp' ? `Ø alle ${fmt(+o.dist.a, 1)} ${unitShort()}` : 'alle ' + describeDist(o.dist);
   if (o.type === 'queue') return 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞');
   if (o.type === 'sink') return scKey === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
-  if (o.worker === 'bot') return `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
+  if (o.worker === 'bot') return +o.errorRate > 0 && errTarget(o)
+    ? `Bot −${o.efficiency}% · ⚠${o.errorRate}%`
+    : `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
   if (o.worker === 'extern') return `${sc().worker.extern} · ${describeDist(o.dist)}`;
+  if (o.clearing) return `Klärfälle · ${o.servers}× · ↩ zurück`;
   return `${o.servers} ${o.servers > 1 ? 'Plätze' : 'Platz'} · ${describeDist(o.dist)}`;
 }
 
@@ -384,12 +393,18 @@ function render() {
   gLinks.innerHTML = ''; gNodes.innerHTML = '';
   model.links.forEach((l, i) => {
     if (!byId(l.from) || !byId(l.to)) return;
+    const from = byId(l.from);
+    if (l.error && !(from.worker === 'bot' && +from.errorRate > 0)) return;   // Fehlerpfeil nur, wenn ein Bot Fehler macht
     const g = linkGeom(l), d = `M${g.x1},${g.y1} L${g.x2},${g.y2}`;
     const isSel = sel && sel.kind === 'link' && sel.idx === i;
-    el('path', { d, class: 'link' + (isSel ? ' sel' : ''), 'marker-end': 'url(#arrow)' }, gLinks);
+    el('path', { d, class: 'link' + (l.error ? ' err' : '') + (isSel ? ' sel' : ''), 'marker-end': l.error ? 'url(#arrowErr)' : 'url(#arrow)' }, gLinks);
+    if (l.error) {
+      const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.5 + 6, y: g.y1 + (g.y2 - g.y1) * 0.5 + 4, class: 'errlbl' }, gLinks);
+      t.textContent = `⚠ ${from.errorRate} % Fehler`;
+    }
     const hit = el('path', { d, class: 'linkhit' }, gLinks);
     hit.addEventListener('pointerdown', e => { e.stopPropagation(); sel = { kind: 'link', idx: i }; render(); renderSide(); });
-    if (byId(l.from).routing === 'prozent') {
+    if (!l.error && from.routing === 'prozent') {
       const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.45 + 5, y: g.y1 + (g.y2 - g.y1) * 0.45 - 5, class: 'lbl' }, gLinks);
       t.textContent = (+l.weight || 0) + ' %';
     }
@@ -406,7 +421,7 @@ function render() {
     const t1 = el('text', { x: 42, y: 20, class: 'title' }, g); t1.textContent = o.name; fitText(t1, W - 48);
     const t2 = el('text', { x: 42, y: 36, class: 'lbl' }, g); t2.textContent = subtitle(o); fitText(t2, W - 48);
     el('g', { class: 'live', transform: 'translate(12,46)' }, g);
-    if (o.type === 'activity' && o.worker !== 'extern') drawSwapPill(g, o);
+    if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) drawSwapPill(g, o);
     g.addEventListener('pointerdown', e => nodeDown(e, o));
   }
   renderLive();
@@ -633,7 +648,7 @@ function renderSide() {
   let h = '';
   if (sel && sel.kind === 'node' && byId(sel.id)) {
     const o = byId(sel.id);
-    h += `<h2 style="color:${nodeColor(o)}">${esc(o.type === 'activity' ? sc().worker[o.worker] : sc().names[o.type])}</h2>`;
+    h += `<h2 style="color:${nodeColor(o)}">${esc(o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'Clearing (manuelle Klärung)' : sc().worker[o.worker]) : sc().names[o.type])}</h2>`;
     h += field('Name', `<input data-k="name" value="${esc(o.name)}">`);
     if (o.type === 'source') {
       h += `<h3>Zeit zwischen zwei Ankünften (${u})${calOn() ? ' bei 100 % Aufkommen' : ''}</h3>` + distEditor(o.dist);
@@ -645,7 +660,7 @@ function renderSide() {
     if (o.type === 'activity') h += activityEditor(o, u);
     if (o.type !== 'sink') h += routingEditor(o);
     h += '<div class="row"><button id="sideDel">Objekt löschen</button></div>';
-    if (o.type === 'activity' && o.worker !== 'extern') h += compareBox(o);
+    if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) h += compareBox(o);
     h += resultsFor(o.id);
     if (o.type === 'queue') h += chartBlock([o.id], 'Vorrat im Zeitverlauf');
   } else if (sel && sel.kind === 'link') {
@@ -678,7 +693,41 @@ function activityEditor(o, u) {
       ${field(`Zeitersparnis <b id="effVal">${o.efficiency} %</b>`, `<input type="range" min="0" max="100" step="5" id="effRange" value="${o.efficiency}">`)}
       <p class="muted small" id="effInfo">Ø ${fmtDur(m)} (Mensch) → <b>Ø ${fmtDur(m * timeFactor(o))}</b> (Bot)</p>`;
   }
+  if (o.worker !== 'extern' && !o.clearing) h += errorEditor(o);
+  if (o.worker !== 'extern' && o.worker !== 'bot') h += `<h3>Rolle</h3>
+    <label class="f"><span>🔎 Clearing-Station<br><span class="muted small">klärt Fehlerfälle von Bots und gibt sie an den Prozess zurück</span></span>
+    <input type="checkbox" id="clearRole" ${o.clearing ? 'checked' : ''} style="width:auto"></label>`;
   return h;
+}
+
+// Fehlerquote eines Bots → Klärfälle ins Clearing
+function errTarget(o) { const l = model.links.find(l => l.error && l.from === o.id); return l && byId(l.to) ? byId(l.to) : null; }
+function clearingTargets(o) { return model.objects.filter(x => x.id !== o.id && (x.type === 'queue' || (x.type === 'activity' && x.clearing))); }
+function errorEditor(o) {
+  const rate = +o.errorRate || 0, tgt = errTarget(o), targets = clearingTargets(o);
+  let h = `<h3>Fehlerquote ${o.worker === 'bot' ? 'des Bots' : 'bei Bot-Einsatz'}</h3>
+    ${field(`Klärfälle <b id="errVal">${rate} %</b>`, `<input type="range" min="0" max="50" step="1" id="errRange" value="${rate}">`)}
+    <p class="muted small">Anteil der Fälle, die der Bot nicht richtig bearbeitet. Sie müssen manuell im Clearing geklärt werden
+    und gehen danach dorthin weiter, wohin der Bot sie geschickt hätte.${o.worker !== 'bot' ? ' Gilt nur, solange hier ein Bot arbeitet.' : ''}</p>`;
+  h += field('Klärfälle gehen an', `<select id="errTarget"><option value="">— kein Ziel —</option>${targets.map(x =>
+    `<option value="${x.id}" ${tgt && tgt.id === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`);
+  if (!model.objects.some(x => x.clearing)) h += `<div class="row"><button id="btnMkClear">＋ Clearing-Station anlegen</button></div>`;
+  if (rate > 0 && !tgt) h += `<p class="err small">⚠ Ohne Ziel können Klärfälle nicht weitergegeben werden.</p>`;
+  return h;
+}
+function setErrTarget(o, to) {
+  model.links = model.links.filter(l => !(l.error && l.from === o.id));
+  if (to) model.links.push({ from: o.id, to, error: true });
+}
+function makeClearing(o) {
+  const q = { id: newId(), type: 'queue', name: 'Korb: Clearing', x: o.x, y: o.y + 170, capacity: 0, routing: 'erste' };
+  const c = { id: newId(), type: 'activity', name: 'Clearing', x: o.x + 190, y: o.y + 170, servers: 1, dist: { type: 'dreieck', a: 8, b: 12, c: 25 },
+    routing: 'erste', worker: 'mensch', clearing: true, efficiency: 0 };
+  model.objects.push(q, c);
+  model.links.push({ from: q.id, to: c.id, weight: 100 });
+  // alle Bots ohne Ziel an die neue Station anschließen
+  for (const a of model.objects) if (a.type === 'activity' && !a.clearing && a.worker !== 'extern' && !errTarget(a)) setErrTarget(a, q.id);
+  if (!(+o.errorRate > 0)) o.errorRate = 10;
 }
 
 function routingEditor(o) {
@@ -748,6 +797,14 @@ function bindSide(side) {
   if (preset) preset.onchange = () => { if (!preset.value) return; byId(sel.id).profile = cloneProfile(preset.value); changed(); };
   const calBtn = $('#btnCalOn');
   if (calBtn) calBtn.onclick = () => { model.settings.calendar.on = true; normalize(model); changed(); };
+  const errR = $('#errRange');
+  if (errR) {
+    errR.oninput = () => { const o = byId(sel.id); o.errorRate = +errR.value; $('#errVal').textContent = o.errorRate + ' %'; save(); render(); };
+    errR.onchange = () => changed();
+  }
+  const errT = $('#errTarget'); if (errT) errT.onchange = () => { setErrTarget(byId(sel.id), errT.value); changed(); };
+  const mk = $('#btnMkClear'); if (mk) mk.onclick = () => { makeClearing(byId(sel.id)); changed(); fitView(); };
+  const role = $('#clearRole'); if (role) role.onchange = () => { byId(sel.id).clearing = role.checked; changed(); };
   const eff = $('#effRange');
   if (eff) {
     eff.oninput = () => {
@@ -898,7 +955,7 @@ function resultsFor(id) {
 function liveWarning() {
   return liveSwapped && !lastTrials ? '<p class="warn small">⚠ Während des Laufs umgestellt – die Zahlen mischen beide Varianten. Für saubere Werte neu starten oder ⚖ vergleichen.</p>' : '';
 }
-const BETTER_LOWER = { 'Ø Durchlaufzeit': true, 'Ø Bestand im System': true, 'Bestand am Ende': true };
+const BETTER_LOWER = { 'Ø Durchlaufzeit': true, 'Ø Bestand im System': true, 'Bestand am Ende': true, 'Anteil mit Clearing %': true };
 function deltaCell(k, now, ref) {
   if (ref == null || !isFinite(ref)) return '<td></td>';
   const d = now - ref, pct = ref ? d / Math.abs(ref) * 100 : 0;
@@ -913,8 +970,9 @@ function overallResults() {
   h += liveWarning();
   if (!lastTrials && sim && sim.t < +model.settings.warmup) h += `<p class="muted small">⏳ Aufwärmphase läuft – die Statistik beginnt bei ${fmtClock(+model.settings.warmup)}.</p>`;
   h += `<table><tr><th>Kennzahl</th><th class="n">Wert</th>${reference ? '<th class="n">Δ zur Referenz</th>' : ''}</tr>`;
-  for (const k of ['Ø Durchlaufzeit', 'Durchsatz gesamt', 'Ø Bestand im System', 'Bestand am Ende']) {
+  for (const k of ['Ø Durchlaufzeit', 'Durchsatz gesamt', 'Ø Bestand im System', 'Bestand am Ende', 'Anteil mit Clearing %']) {
     if (!(k in src.overall)) continue;
+    if (k === 'Anteil mit Clearing %' && !mean(src.overall[k]) && !(reference && reference.overall[k])) continue;
     h += `<tr><td>${keyLabel(k)}</td>${valCell(k, src.overall[k])}${reference ? deltaCell(k, mean(src.overall[k]), reference.overall[k]) : ''}</tr>`;
   }
   h += '</table>';
@@ -928,7 +986,7 @@ function overallResults() {
     const isBn = bn && bn.id === o.id;
     if (r.type === 'activity' && o.worker !== 'extern') {
       const load = mean(r['Auslastung %']) + mean(r['Blockiert %']);
-      h += `<tr><td>${o.worker === 'bot' ? '🤖' : '👤'} <a href="#" data-goto="${o.id}">${esc(r.name)}</a>${isBn ? ' <b class="crit">⛔ Engpass</b>' : ''}</td>
+      h += `<tr><td>${o.worker === 'bot' ? '🤖' : o.clearing ? '🔎' : '👤'} <a href="#" data-goto="${o.id}">${esc(r.name)}</a>${isBn ? ' <b class="crit">⛔ Engpass</b>' : ''}</td>
         <td class="n">${fmt(load, 0)} % belegt</td></tr>`;
     }
     if (r.type === 'queue') {
@@ -1002,7 +1060,7 @@ function compareBox(o) {
       const wh = c.human.objects[q.id]['Ø Wartezeit'].mean, wb = c.bot.objects[q.id]['Ø Wartezeit'].mean;
       if (wb - wh > 0.5 && (!shift || wb - wh > shift.d)) shift = { name: q.name, d: wb - wh, wh, wb };
     }
-    const extraBn = bnB && bnB.id !== o.id ? ` Der Engpass liegt bei „${esc(bnB.name)}“.` : '';
+    const extraBn = bnB && bnB.id !== o.id ? (byId(bnB.id) && byId(bnB.id).clearing ? ' Das Clearing wird zum Engpass.' : ` Der Engpass liegt bei „${esc(bnB.name)}“.`) : '';
     const v = verdictText(d, base, extraBn);
     h += `<p class="verdict ${v.cls}" style="margin-top:10px">${v.text}</p>
       <p class="small muted">Differenz ${fmtDur(d.mean)} (95 %-KI ${fmtDur(d.lo)} bis ${fmtDur(d.hi)})</p>
@@ -1015,6 +1073,11 @@ function compareBox(o) {
     rowK(keyLabel('Durchsatz gesamt'), 'x', r => r.overall['Durchsatz gesamt'].mean);
     rowK(keyLabel('Ø Bestand im System'), 'x', r => r.overall['Ø Bestand im System'].mean);
     rowK(`Belegung „${esc(o.name)}“ %`, 'x', r => r.objects[o.id]['Auslastung %'].mean + r.objects[o.id]['Blockiert %'].mean);
+    const clearIds = model.objects.filter(x => x.clearing).map(x => x.id);
+    if (+o.errorRate > 0 && errTarget(o)) {
+      rowK(`Klärfälle (${o.errorRate} % Fehler)`, 'x', r => (r.objects[o.id]['Klärfälle'] || { mean: 0 }).mean);
+      for (const id of clearIds) rowK(`Belegung „${esc(byId(id).name)}“ %`, 'x', r => r.objects[id]['Auslastung %'].mean + r.objects[id]['Blockiert %'].mean);
+    }
     h += `<tr><td>Engpass</td><td class="n">${esc(bnH ? bnH.name : '–')}</td><td class="n">${esc(bnB ? bnB.name : '–')}</td></tr></table>`;
     if (shift) h += `<p class="small warn">⚠ Stau verlagert sich: „${esc(shift.name)}“ Wartezeit ${fmtDur(shift.wh)} → ${fmtDur(shift.wb)}</p>`;
   }
@@ -1024,7 +1087,7 @@ function compareBox(o) {
 // ---------- Bot-Potenzial aller Arbeitsplätze ----------
 function runPotential() {
   if (!checkModel()) return;
-  const acts = model.objects.filter(o => o.type === 'activity' && o.worker !== 'extern');
+  const acts = model.objects.filter(o => o.type === 'activity' && o.worker !== 'extern' && !o.clearing);
   if (!acts.length) { alert('Keine Arbeitsplätze im Modell.'); return; }
   sel = null; render(); stopSim(true);
   $('#clock').textContent = 'rechne Bot-Potenzial …';
@@ -1055,7 +1118,7 @@ function potentialBlock() {
   for (const r of p.rows) {
     const cls = !r.d.significant ? 'muted' : r.d.mean < 0 ? 'good' : 'crit';
     h += `<tr><td>${r.target === 'bot' ? '👤→🤖' : '🤖→👤'} <a href="#" data-goto="${r.o.id}">${esc(r.o.name)}</a>
-      <br><span class="small muted">${r.target === 'bot' ? `Bot −${r.o.efficiency} %` : 'zurück zum Menschen'} · Engpass danach: ${esc(r.bn ? r.bn.name : '–')}</span></td>
+      <br><span class="small muted">${r.target === 'bot' ? `Bot −${r.o.efficiency} %${+r.o.errorRate > 0 && errTarget(r.o) ? `, ${r.o.errorRate} % Fehler` : ''}` : 'zurück zum Menschen'} · Engpass danach: ${esc(r.bn ? r.bn.name : '–')}</span></td>
       <td class="n ${cls}">${r.d.mean < 0 ? '▼' : '▲'} ${fmt(Math.abs(r.pct), 1)} %<br><span class="small">${r.d.significant ? fmtDur(r.d.mean) : 'nicht signifikant'}</span></td></tr>`;
   }
   const pa = p.all.mean / p.baseDlz * 100;

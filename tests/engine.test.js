@@ -159,7 +159,7 @@ test('Aufwärmphase setzt Statistiken zurück', () => {
 test('Zeitreihe wird aufgezeichnet', () => {
   const m = SC.behoerde.example(), r = new S.Simulation(m, optsOf(m, { record: true })).run();
   assert.ok(r.series.t.length >= 595 && r.series.t.length <= 602, 'ca. 600 Messpunkte im Kalendermodus');
-  assert.deepEqual(Object.keys(r.series.q).sort(), ['b2', 'b4', 'b7', 'b9']);
+  assert.deepEqual(Object.keys(r.series.q).sort(), ['b2', 'b4', 'b7', 'b9', 'c1']);
   assert.equal(r.series.q.b4.length, r.series.t.length);
 });
 
@@ -311,4 +311,95 @@ test('Behörde mit Dienstzeiten: Bots nutzen die Nacht, Stau verlagert sich', ()
   const all = clone(m); for (const a of all.objects) if (a.type === 'activity' && a.worker === 'mensch') a.worker = 'bot';
   const d = S.pairedDiff(base.runs, S.trials(all, o, 10).runs, r => r.overall['Ø Durchlaufzeit']);
   assert.ok(d.significant && d.mean < -0.5 * base.overall['Ø Durchlaufzeit'].mean, 'Vollautomatisierung mehr als halbiert die Durchlaufzeit');
+});
+
+// ---------- Fehlerquoten von Bots und Clearing ----------
+function errModel({ errorRate = 20, worker = 'bot', q2cap = 0, w2 = 1, arrival = { type: 'exp', a: 10 } } = {}) {
+  return {
+    objects: [
+      { id: 'a', type: 'source', name: 'E', dist: arrival },
+      { id: 'q', type: 'queue', name: 'Q' },
+      { id: 'b', type: 'activity', name: 'Bot', servers: 1, dist: { type: 'fest', a: 2 }, worker, efficiency: 50, errorRate, routing: 'prozent' },
+      { id: 'q2', type: 'queue', name: 'Q2', capacity: q2cap },
+      { id: 'w2', type: 'activity', name: 'W2', servers: 1, dist: { type: 'fest', a: w2 } },
+      { id: 'z2', type: 'sink', name: 'Z2' },
+      { id: 'z1', type: 'sink', name: 'Z1' },
+      { id: 'cq', type: 'queue', name: 'Korb: Clearing' },
+      { id: 'c', type: 'activity', name: 'Clearing', servers: 1, dist: { type: 'fest', a: 3 }, clearing: true },
+    ],
+    links: [{ from: 'a', to: 'q' }, { from: 'q', to: 'b' }, { from: 'b', to: 'z1', weight: 70 }, { from: 'b', to: 'q2', weight: 30 },
+      { from: 'q2', to: 'w2' }, { from: 'w2', to: 'z2' }, { from: 'cq', to: 'c' }, { from: 'b', to: 'cq', error: true }],
+  };
+}
+function inSystem(sim) {
+  let n = 0;
+  for (const x of Object.values(sim.nodes)) {
+    if (x.type === 'queue') n += x.items.length;
+    if (x.type === 'activity') n += x.working + x.blocked.length;
+  }
+  return n;
+}
+
+test('Fehlerquote: Anteil der Klärfälle, Rückgabe an die richtigen Nachfolger, Mengenbilanz', () => {
+  const sim = new S.Simulation(errModel({ errorRate: 20 }), { duration: 300000, seed: 8 });
+  const r = sim.run();
+  near(r.objects.b['Klärfälle'] / r.objects.b['Bearbeitet'], 0.2, 0.01, 'Klärfall-Quote');
+  near(r.objects.c['Bearbeitet'], r.objects.b['Klärfälle'], 3, 'Clearing bearbeitet alle Klärfälle');
+  const done = r.objects.z1['Fertig'] + r.objects.z2['Fertig'];
+  near(r.objects.z1['Fertig'] / done, 0.7, 0.01, 'Aufteilung 70/30 bleibt nach dem Clearing erhalten');
+  near(r.overall['Anteil mit Clearing %'], 20, 1, 'Anteil mit Clearing');
+  assert.equal(r.objects.a['Erzeugt'], done + inSystem(sim), 'erzeugt = fertig + im System');
+});
+
+test('Fehlerquote gilt nur für Bots; ohne Quote kein Clearing', () => {
+  const human = new S.Simulation(errModel({ errorRate: 40, worker: 'mensch' }), { duration: 50000, seed: 1 }).run();
+  assert.equal(human.objects.c['Bearbeitet'], 0, 'Mensch macht keine Bot-Fehler');
+  const zero = new S.Simulation(errModel({ errorRate: 0 }), { duration: 50000, seed: 1 }).run();
+  assert.equal(zero.objects.c['Bearbeitet'], 0);
+  assert.equal(zero.objects.b['Klärfälle'], 0);
+});
+
+test('Fehlerquote verändert die Ankünfte nicht (faire Vergleiche)', () => {
+  const a = new S.Simulation(errModel({ errorRate: 0 }), { duration: 20000, seed: 4 }).run();
+  const b = new S.Simulation(errModel({ errorRate: 30 }), { duration: 20000, seed: 4 }).run();
+  assert.equal(a.objects.a['Erzeugt'], b.objects.a['Erzeugt']);
+  assert.equal(a.objects.b['Bearbeitet'], b.objects.b['Bearbeitet']);
+});
+
+test('Clearing wartet bei vollem Nachfolger und gibt später weiter (kein Verklemmen)', () => {
+  // Nachfolger mit Kapazität 1 und langsamer Bearbeitung → Clearing muss blockieren und nachfassen
+  // 30 Fälle auf einen Schlag, alles muss durch Q2 (Kapazität 1) und W2 (9 min)
+  const m = errModel({ errorRate: 50, q2cap: 1, w2: 9, arrival: { type: 'fest', a: 1 } });
+  m.objects[0].limit = 30;
+  m.links.find(l => l.from === 'b' && l.to === 'z1').weight = 0;
+  const sim = new S.Simulation(m, { duration: 2000, seed: 2 });
+  const r = sim.run();
+  assert.ok(r.objects.c['Blockiert %'] > 0, 'Clearing musste warten (blockiert)');
+  assert.ok(r.objects.b['Klärfälle'] > 5, 'genug Klärfälle');
+  assert.equal(inSystem(sim), 0, 'am Ende ist alles abgearbeitet – nichts klemmt');
+  assert.equal(r.objects.z2['Fertig'], 30);
+  assert.equal(r.objects.a['Erzeugt'], r.objects.z2['Fertig'] + r.objects.z1['Fertig'] + inSystem(sim), 'Mengenbilanz');
+});
+
+test('Modellprüfung: Fehlerquote ohne Ziel, Clearing ohne eigenen Ausgang', () => {
+  const m = errModel({ errorRate: 10 });
+  assert.deepEqual(S.validate(m), [], 'Clearing braucht keinen Ausgang');
+  m.links = m.links.filter(l => !l.error);
+  const errs = S.validate(m);
+  assert.ok(errs.some(e => e.includes('kein Ziel für Klärfälle')), 'fehlendes Clearing-Ziel wird gemeldet');
+  m.objects.find(o => o.id === 'b').worker = 'mensch';
+  assert.ok(!S.validate(m).some(e => e.includes('Klärfälle')), 'bei Menschen keine Meldung');
+});
+
+test('Behörde: Fehlerquoten schmälern den Nutzen der Bots, das Clearing wird belastet', () => {
+  const m = SC.behoerde.example(), o = optsOf(m);
+  const base = S.trials(m, o, 10);
+  const bots = (errors) => { const x = clone(m); for (const a of x.objects) if (a.type === 'activity' && a.worker === 'mensch' && !a.clearing) { a.worker = 'bot'; if (!errors) a.errorRate = 0; } return x; };
+  const withErr = S.trials(bots(true), o, 10), noErr = S.trials(bots(false), o, 10);
+  const dlz = r => r.overall['Ø Durchlaufzeit'];
+  const dErr = S.pairedDiff(base.runs, withErr.runs, dlz), dNo = S.pairedDiff(base.runs, noErr.runs, dlz);
+  assert.ok(dErr.significant && dErr.mean < 0, 'Bots lohnen sich trotz Fehlern');
+  assert.ok(dErr.mean > dNo.mean, 'mit Fehlern weniger Verbesserung als ohne');
+  assert.ok(withErr.objects.c2['Auslastung %'].mean > 20, 'Clearing ist spürbar ausgelastet');
+  assert.ok(withErr.overall['Anteil mit Clearing %'].mean > 20, 'über 20 % der Anträge brauchen Clearing (3+8+15+5 %)');
 });

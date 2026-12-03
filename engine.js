@@ -161,11 +161,14 @@
         this.nodes[o.id] = this.makeNode(o);
         this.out[o.id] = []; this.inn[o.id] = [];
       }
+      this.errOut = {};
       for (const l of model.links) {
         if (!this.nodes[l.from] || !this.nodes[l.to]) continue;
-        this.out[l.from].push({ to: l.to, w: Math.max(0, +l.weight || 0) });
+        if (l.error) this.errOut[l.from] = l.to;   // Fehlerausgang eines Bots → Clearing
+        else this.out[l.from].push({ to: l.to, w: Math.max(0, +l.weight || 0) });
         this.inn[l.to].push(l.from);
       }
+      this.clearingNodes = Object.values(this.nodes).filter(n => n.type === 'activity' && n.clearing);
       for (const n of Object.values(this.nodes)) n.reset(0);
       for (const n of Object.values(this.nodes)) if (n.type === 'source') n.scheduleNext();
       // Dienstbeginn: Arbeitsplätze holen sich wieder Arbeit
@@ -217,28 +220,40 @@
 
     // Leitet ein Objekt von `node` an einen Nachfolger weiter. true = erfolgreich.
     route(node, item) {
-      const outs = this.out[node.id];
-      if (!outs.length) return false;
+      // Nach dem Clearing geht der Fall dorthin weiter, wohin der Bot ihn geschickt hätte
+      const resumed = !item.forceTo && !!(node.clearing && item.resume && this.nodes[item.resume]);
+      const from = resumed ? this.nodes[item.resume] : node;
       const tryTo = to => {
         const target = this.nodes[to];
         if (!target.canAccept()) return false;
         if (this.onMove) this.onMove(node.id, to, item);
+        if (resumed) item.resume = null;
         target.accept(item); return true;
       };
-      if (node.routing === 'prozent') {
+      // Klärfall: geht zwingend an den Fehlerausgang
+      if (item.forceTo) {
+        const to = item.forceTo; item.forceTo = null;
+        if (tryTo(to)) return true;
+        item.forceTo = to; return false;
+      }
+      const outs = this.out[from.id];
+      if (!outs.length) return false;
+      if (from.routing === 'prozent') {
         if (item.pick == null) {
           const total = outs.reduce((s, o) => s + o.w, 0);
-          let r = node.rndRoute() * (total || outs.length), idx = 0;
+          let r = from.rndRoute() * (total || outs.length), idx = 0;
           for (; idx < outs.length - 1; idx++) { r -= total ? outs[idx].w : 1; if (r < 0) break; }
           item.pick = outs[idx].to;
         }
-        if (tryTo(item.pick)) { item.pick = null; return true; }
-        return false;
+        const pick = item.pick;
+        item.pick = null;
+        if (tryTo(pick)) return true;
+        item.pick = pick; return false;
       }
-      if (node.routing === 'reihum') {
+      if (from.routing === 'reihum') {
         for (let k = 0; k < outs.length; k++) {
-          const i = (node.rr + k) % outs.length;
-          if (tryTo(outs[i].to)) { node.rr = (i + 1) % outs.length; return true; }
+          const i = (from.rr + k) % outs.length;
+          if (tryTo(outs[i].to)) { from.rr = (i + 1) % outs.length; return true; }
         }
         return false;
       }
@@ -246,7 +261,11 @@
       return false;
     }
 
-    notifyUpstream(node) { for (const p of this.inn[node.id]) this.nodes[p].retry(); }
+    notifyUpstream(node) {
+      for (const p of this.inn[node.id]) this.nodes[p].retry();
+      // Clearing gibt Fälle an Nachfolger anderer Schritte zurück – auch dort nachfassen
+      for (const c of this.clearingNodes) if (c.blocked.length && c !== node) c.retry();
+    }
 
     makeNode(o) {
       const sim = this;
@@ -325,6 +344,8 @@
       if (o.type === 'activity') return Object.assign(base, {
         servers: Math.max(1, Math.round(+o.servers || 1)), working: 0, blocked: [],
         worker: ['bot', 'extern'].includes(o.worker) ? o.worker : 'mensch',
+        clearing: !!o.clearing,
+        rndErr: mulberry32(hashSeed(sim.seed + 2027, o.id)),
         factor: timeFactor(o),
         // Menschen arbeiten nur in der Dienstzeit, Bots und externe Wartezeiten rund um die Uhr
         shifted() { return !!sim.cal && this.worker === 'mensch'; },
@@ -334,7 +355,7 @@
           this.busyArea += this.working * dt; this.blockArea += this.blocked.length * dt;
           this.availArea += this.servers * dt; this.last = sim.t;
         },
-        reset(t) { this.busyArea = 0; this.blockArea = 0; this.availArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; },
+        reset(t) { this.busyArea = 0; this.blockArea = 0; this.availArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; this.errors = 0; },
         canAccept() { return this.working + this.blocked.length < this.servers && this.onDuty(); },
         accept(item) {
           this.tick(); this.working++; this.started++;
@@ -344,6 +365,11 @@
         },
         finish(item) {
           this.tick(); this.working--; this.done++; this.procSum += item.procD;
+          // Fehlerquote des Bots: Fall muss manuell geklärt werden
+          if (this.worker === 'bot' && sim.errOut[this.id]) {
+            const u = this.rndErr();
+            if (u * 100 < (+o.errorRate || 0)) { item.forceTo = sim.errOut[this.id]; item.resume = this.id; item.hadError = true; this.errors++; }
+          }
           if (sim.route(this, item)) sim.notifyUpstream(this);
           else { this.blocked.push(item); }
         },
@@ -355,12 +381,13 @@
       });
 
       if (o.type === 'sink') return Object.assign(base, {
-        reset() { this.count = 0; this.sum = 0; this.min = Infinity; this.max = 0; },
+        reset() { this.count = 0; this.sum = 0; this.min = Infinity; this.max = 0; this.cleared = 0; },
         canAccept() { return true; },
         accept(item) {
           sim.tickWip(); sim.wip--;
           if (!sim.collecting || item.born < sim.statStart) { if (sim.collecting) this.count++; return; }
           const st = sim.t - item.born;
+          if (item.hadError) this.cleared++;
           this.count++; this.sum += st; this.min = Math.min(this.min, st); this.max = Math.max(this.max, st);
         },
       });
@@ -374,7 +401,7 @@
       this.tickWip();
       const T = Math.max(1e-9, this.t - this.statStart);
       const res = { time: this.t, period: T, objects: {}, overall: {} };
-      let out = 0, sum = 0, cnt = 0;
+      let out = 0, sum = 0, cnt = 0, clr = 0;
       for (const n of Object.values(this.nodes)) {
         const r = { name: n.name, type: n.type };
         if (n.type === 'source') { r['Erzeugt'] = n.created; r['Abgewiesen'] = n.lost; }
@@ -388,11 +415,12 @@
           r['Blockiert %'] = n.availArea ? 100 * n.blockArea / avail : 0;
           r['Leerlauf %'] = Math.max(0, 100 - r['Auslastung %'] - r['Blockiert %']);
           r['Bearbeitet'] = n.done; r['Ø Bearbeitungszeit'] = n.done ? n.procSum / n.done : 0;
+          if (n.errors || n.worker === 'bot') r['Klärfälle'] = n.errors;
         }
         if (n.type === 'sink') {
           r['Fertig'] = n.count; r['Ø Durchlaufzeit'] = n.sum && n.count ? n.sum / n.count : 0;
           r['Min. Durchlaufzeit'] = isFinite(n.min) ? n.min : 0; r['Max. Durchlaufzeit'] = n.max;
-          out += n.count; sum += n.sum; cnt += isFinite(n.min) ? n.count : 0;
+          out += n.count; sum += n.sum; cnt += isFinite(n.min) ? n.count : 0; clr += n.cleared;
         }
         res.objects[n.id] = r;
       }
@@ -401,6 +429,7 @@
       res.overall['Ø Durchlaufzeit'] = cnt ? sum / cnt : 0;
       res.overall['Ø Bestand im System'] = this.wipArea / T;
       res.overall['Bestand am Ende'] = this.wip;
+      res.overall['Anteil mit Clearing %'] = cnt ? 100 * clr / cnt : 0;
       let best = null;
       for (const id in res.objects) {
         const r = res.objects[id];
@@ -418,11 +447,18 @@
   function validate(model) {
     const errs = [], outs = {}, ins = {};
     for (const o of model.objects) { outs[o.id] = 0; ins[o.id] = 0; }
-    for (const l of model.links) { if (l.from in outs) outs[l.from]++; if (l.to in ins) ins[l.to]++; }
+    const errOut = {};
+    for (const l of model.links) {
+      if (l.error) errOut[l.from] = l.to; else if (l.from in outs) outs[l.from]++;
+      if (l.to in ins) ins[l.to]++;
+    }
     if (!model.objects.some(o => o.type === 'source')) errs.push('Es gibt keinen Eingang.');
     if (!model.objects.some(o => o.type === 'sink')) errs.push('Es gibt keinen Ausgang.');
     for (const o of model.objects) {
-      if (o.type !== 'sink' && !outs[o.id]) errs.push(`„${o.name}“ hat keine ausgehende Verbindung.`);
+      // Clearing gibt Fälle an den Prozess zurück und braucht keinen eigenen Ausgang
+      if (o.type !== 'sink' && !outs[o.id] && !o.clearing) errs.push(`„${o.name}“ hat keine ausgehende Verbindung.`);
+      if (o.type === 'activity' && o.worker === 'bot' && +o.errorRate > 0 && !(errOut[o.id] in ins))
+        errs.push(`„${o.name}“ hat eine Fehlerquote, aber kein Ziel für Klärfälle (Clearing).`);
       if (o.type !== 'source' && !ins[o.id]) errs.push(`„${o.name}“ hat keine eingehende Verbindung.`);
     }
     return errs;
