@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmi:XMI xmi:version="20131001" xmlns:xmi="http://www.omg.org/spec/XMI/20131001" xmlns:uml="http://www.eclipse.org/uml2/5.0.0/UML">
+  <uml:Model xmi:id="m1" name="Modell">
+    <packagedElement xmi:type="uml:Activity" xmi:id="a1" name="Beschwerde bearbeiten" node="n1 n2 n3 n4 n5 n6 n7 n8 n9 n10" group="pt1 pt2">
+      <group xmi:type="uml:ActivityPartition" xmi:id="pt1" name="Bürgerservice" node="n2 n4"/>
+      <group xmi:type="uml:ActivityPartition" xmi:id="pt2" name="Fachamt" node="n5 n6 n9"/>
+      <node xmi:type="uml:InitialNode" xmi:id="n1" name="Start" outgoing="e1"/>
+      <node xmi:type="uml:OpaqueAction" xmi:id="n2" name="Beschwerde aufnehmen"/>
+      <node xmi:type="uml:DecisionNode" xmi:id="n3" name="Zuständig?"/>
+      <node xmi:type="uml:OpaqueAction" xmi:id="n4" name="Weiterleiten"/>
+      <node xmi:type="uml:ForkNode" xmi:id="n7" name="fork"/>
+      <node xmi:type="uml:OpaqueAction" xmi:id="n5" name="Sachverhalt klären"/>
+      <node xmi:type="uml:AcceptEventAction" xmi:id="n6" name="Antwort Bürger abwarten"/>
+      <node xmi:type="uml:JoinNode" xmi:id="n8" name="join"/>
+      <node xmi:type="uml:CallBehaviorAction" xmi:id="n9" name="Antwort schreiben"/>
+      <node xmi:type="uml:ActivityFinalNode" xmi:id="n10" name="Ende"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e1" source="n1" target="n2"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e2" source="n2" target="n3"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e3" source="n3" target="n4"><guard xmi:type="uml:LiteralString" xmi:id="g1" value="nein (10%)"/></edge>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e4" source="n3" target="n7"><guard xmi:type="uml:LiteralString" xmi:id="g2" value="ja"/></edge>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e5" source="n4" target="n10"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e6" source="n7" target="n5"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e7" source="n7" target="n6"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e8" source="n5" target="n8"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e9" source="n6" target="n8"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e10" source="n8" target="n9"/>
+      <edge xmi:type="uml:ControlFlow" xmi:id="e11" source="n9" target="n10"/>
+    </packagedElement>
+  </uml:Model>
+</xmi:XMI>

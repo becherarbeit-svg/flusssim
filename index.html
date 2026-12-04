@@ -6,12 +6,12 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="FlussSim">
+<meta name="apple-mobile-web-app-title" content="Flowtomation">
 <meta name="theme-color" content="#2563eb">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon.png">
 <link rel="manifest" href="manifest.json">
-<title>FlussSim – Prozesssimulation</title>
+<title>Flowtomation – Prozesssimulation</title>
 <style>
   :root { --bg:#f4f5f7; --panel:#fff; --text:#1f2328; --muted:#6b7280; --line:#d0d4da; --accent:#2563eb;
           --src:#16a34a; --q:#d97706; --act:#2563eb; --bot:#0d9488; --ext:#64748b; --sink:#7c3aed; --clear:#db2777;
@@ -136,7 +136,7 @@
 </head>
 <body>
 <header>
-  <h1>FlussSim</h1>
+  <h1>Flowtomation</h1>
   <div class="grp">
     <select id="scenario" title="Szenario wählen"></select>
   </div>
@@ -151,7 +151,7 @@
     <button id="btnPlay" class="primary">▶ Start</button>
     <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
     <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
-    <span id="clock">bereit · v1.0</span>
+    <span id="clock">bereit · v1.1</span>
   </div>
   <div class="grp">
     <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
@@ -159,6 +159,7 @@
     <button id="btnPotential" title="Für jeden Arbeitsplatz testen: Was bringt ein Bot?">🔍 Bot-Potenzial</button>
     <button id="btnVariants" title="Varianten speichern und gemeinsam vergleichen (Szenario-Manager)">🗂 Varianten</button>
     <button id="btnExp" title="Einen Parameter systematisch variieren und das Optimum finden">🧪 Experiment</button>
+    <button id="btnImport" title="BPMN-Modell oder Aktivitätsdiagramm als neues Szenario übernehmen">📥 Import</button>
   </div>
   <div class="grp">
     <select id="fileMenu">
@@ -169,6 +170,7 @@
       <option value="import">Importieren (JSON)</option>
     </select>
     <input type="file" id="fileIn" accept=".json,application/json" hidden>
+    <input type="file" id="fileImp" accept=".bpmn,.xml,.xmi,.uml,.puml,.plantuml,.pu,.txt,text/xml,application/xml,text/plain" hidden>
   </div>
 </header>
 <main>
@@ -189,12 +191,13 @@
   <aside id="side"></aside>
 </main>
 
-<script src="engine.js?v=1.0"></script>
-<script src="scenarios.js?v=1.0"></script>
+<script src="engine.js?v=1.1"></script>
+<script src="scenarios.js?v=1.1"></script>
+<script src="importer.js?v=1.1"></script>
 <script>
 'use strict';
 const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS } = SimEngine;
-const APP_VERSION = '1.0';
+const APP_VERSION = '1.1';
 const SC = SimScenarios, PROFILES = SC.PROFILES;
 const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 const $ = s => document.querySelector(s);
@@ -207,8 +210,23 @@ const ROUTING = { erste: 'Erster freier Nachfolger', reihum: 'Reihum', prozent: 
 const STORE = 'flusssim-modell', SC_STORE = 'flusssim-szenario';
 
 // ---------- Zustand ----------
+// eigene Szenarien (z. B. aus einem BPMN-Import): Begriffe und Grafik eines Basis-Szenarios
+const CUSTOM_STORE = 'flusssim-eigene-szenarien';
+let customs = [];
+try { customs = JSON.parse(localStorage.getItem(CUSTOM_STORE) || '[]'); } catch { customs = []; }
+const saveCustoms = () => localStorage.setItem(CUSTOM_STORE, JSON.stringify(customs));
+function scDef(k) {
+  if (SC[k]) return SC[k];
+  const c = customs.find(x => x.key === k); if (!c) return null;
+  const b = SC[c.base] || SC.behoerde;
+  return { ...b, label: c.label, custom: true, base: SC[c.base] ? c.base : 'behoerde',
+    example: () => {
+      try { const d = JSON.parse(localStorage.getItem(STORE + ':' + k + ':entwurf')); if (d && Array.isArray(d.objects)) return d; } catch { /* leer */ }
+      return { settings: b.example().settings, objects: [], links: [] };
+    } };
+}
 let scKey = localStorage.getItem(SC_STORE);
-if (!SC[scKey]) scKey = 'behoerde';
+if (!scDef(scKey)) scKey = 'behoerde';
 let model, sel = null, linkMode = false, linkFrom = null;
 let view = { x: 0, y: 0, k: 1 };
 let sim = null, playing = false, lastFrame = 0;
@@ -217,7 +235,8 @@ let reference = null, compareResult = null, potential = null;
 let sideMode = null, lookOpen = false, varResult = null, expResult = null, busy = false;
 let exp = null;   // Einstellungen des Parameter-Experiments
 const moving = [];
-const sc = () => SC[scKey];
+const sc = () => scDef(scKey);
+const look = () => (sc().custom ? sc().base : scKey);   // Grafik und Begriffe
 // frei wählbare Begriffe (sonst die des Szenarios)
 const itemsW = () => (model && model.settings.itemsName) || sc().items;
 const typeName = t => (model && model.settings.names && model.settings.names[t]) || sc().names[t];
@@ -225,14 +244,14 @@ const typeName = t => (model && model.settings.names && model.settings.names[t])
 // ---------- Speichern/Laden je Szenario ----------
 function storeKey(k = scKey) { return STORE + ':' + k; }
 function normalize(m) {
-  m.settings = { stauWarn: 5, stauCrit: 15, ...SC[scKey].example().settings, ...(m.settings || {}) };
+  m.settings = { stauWarn: 5, stauCrit: 15, ...sc().example().settings, ...(m.settings || {}) };
   m.settings.calendar = { ...CAL_DEFAULT, ...(m.settings.calendar || {}) };
   if (m.settings.calendar.on) for (const o of m.objects) if (o.type === 'source' && !o.profile) o.profile = cloneProfile('gleich');
   for (const o of m.objects) if (o.type === 'activity') {
     if (!o.worker) o.worker = 'mensch';
     if (o.efficiency == null) o.efficiency = 80;
   }
-  SC.withCosts(m, SC[scKey].costs);
+  SC.withCosts(m, sc().costs);
   if (!Array.isArray(m.variants)) m.variants = [];
   return m;
 }
@@ -258,7 +277,7 @@ function load() {
 function switchScenario(k) {
   stopSim(true); save();
   scKey = k; localStorage.setItem(SC_STORE, k);
-  sel = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null;
+  sel = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null; sideMode = null;
   load(); buildHeader(); render(); renderSide(); fitView(); setHint();
 }
 
@@ -300,14 +319,23 @@ const KEY_LABEL = {
 };
 const KEY_COMMON = { 'Kosten gesamt': 'Kosten im Auswertungszeitraum', 'Kosten': 'Kosten (Auswertungszeitraum)' };
 const keyLabel = k => {
-  const l = (KEY_LABEL[scKey] || {})[k] || KEY_COMMON[k] || k;
+  const l = (KEY_LABEL[look()] || {})[k] || KEY_COMMON[k] || k;
   return model && model.settings.itemsName ? l.replace(sc().items, model.settings.itemsName) : l;
 };
 
 // ---------- Kopfzeile ----------
 function buildHeader() {
   $('#scenario').innerHTML = Object.entries(SC).map(([k, v]) =>
-    `<option value="${k}" ${k === scKey ? 'selected' : ''}>Szenario: ${v.label}</option>`).join('');
+    `<option value="${k}" ${k === scKey ? 'selected' : ''}>Szenario: ${esc(v.label)}</option>`).join('') +
+    (customs.length ? `<optgroup label="Eigene Szenarien">${customs.map(c =>
+      `<option value="${c.key}" ${c.key === scKey ? 'selected' : ''}>Szenario: ${esc(c.label)}</option>`).join('')}</optgroup>` : '');
+  $('#fileMenu').innerHTML = `<option value="">Datei …</option>
+    <option value="bpmn">📥 BPMN / Aktivitätsdiagramm importieren</option>
+    <option value="example">${sc().custom ? 'Import-Entwurf wiederherstellen' : 'Beispiel des Szenarios laden'}</option>
+    <option value="new">Leeres Modell</option>
+    <option value="export">Exportieren (JSON)</option>
+    <option value="import">Importieren (JSON)</option>
+    ${sc().custom ? '<option value="rename">Szenario umbenennen</option><option value="delete">Szenario löschen</option>' : ''}`;
   $('#addGrp').innerHTML = ['source', 'queue', 'activity', 'sink'].map(t =>
     `<button data-add="${t}" title="${esc(typeName(t))} hinzufügen">＋ ${esc(typeName(t))}</button>`).join('');
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addObject(b.dataset.add));
@@ -424,14 +452,14 @@ const AUTO_VEC = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'ro
 function drawIcon(g, o, color) {
   const k = iconKey(o);
   // eigenes Symbol: Vektorgrafik aus dem Katalog oder beliebiges Emoji/Zeichen
-  const name = o.icon ? (ICONS[o.icon] ? o.icon : null) : scKey === 'behoerde' ? AUTO_VEC[k] : null;
+  const name = o.icon ? (ICONS[o.icon] ? o.icon : null) : look() === 'behoerde' ? AUTO_VEC[k] : null;
   if (name) {
     const ig = el('g', { transform: 'translate(12,8)', fill: 'none', stroke: color, 'stroke-width': 1.8,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, g);
     ig.innerHTML = ICONS[name];
   } else {
     const t = el('text', { x: 24, y: 26, 'text-anchor': 'middle', style: 'font-size:18px' }, g);
-    t.textContent = o.icon || (EMOJI[scKey] || EMOJI.allgemein)[k];
+    t.textContent = o.icon || (EMOJI[look()] || EMOJI.allgemein)[k];
   }
 }
 function nodeColor(o) { return o.color || autoColor(o); }
@@ -442,7 +470,7 @@ function autoSubtitle(o) {
   if (o.type === 'source' && calOn() && o.profile) return `≈ ${fmt(Math.round(weeklyVolume(o)), 0)} pro Woche`;
   if (o.type === 'source') return o.dist.type === 'exp' ? `Ø alle ${fmt(+o.dist.a, 1)} ${unitShort()}` : 'alle ' + describeDist(o.dist);
   if (o.type === 'queue') return 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞');
-  if (o.type === 'sink') return scKey === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
+  if (o.type === 'sink') return look() === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
   if (o.worker === 'bot') return +o.errorRate > 0 && errTarget(o)
     ? `Bot −${o.efficiency}% · ⚠${o.errorRate}%`
     : `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
@@ -506,7 +534,7 @@ function render() {
 
 // Umschalter Mensch ⇄ Bot direkt am Arbeitsplatz
 function drawSwapPill(g, o) {
-  const toBot = o.worker !== 'bot', label = toBot ? '⇄ ' + (scKey === 'behoerde' ? 'Bot' : sc().worker.bot) : '⇄ Mensch';
+  const toBot = o.worker !== 'bot', label = toBot ? '⇄ ' + (look() === 'behoerde' ? 'Bot' : sc().worker.bot) : '⇄ Mensch';
   const p = el('g', { class: 'pill', transform: `translate(${W - 74},-13)` }, g);
   el('rect', { width: 72, height: 22, rx: 11, fill: toBot ? 'var(--bot)' : 'var(--act)', stroke: 'var(--panel)' }, p);
   const t = el('text', { x: 36, y: 15, 'text-anchor': 'middle' }, p); t.textContent = label;
@@ -526,12 +554,12 @@ function drawPile(pg, count) {
   if (!count) return;
   const lvl = stauLevel(count), maxL = 30, shown = Math.min(count, maxL);
   const fill = { ok: 'var(--paper)', warn: 'var(--paper-warn)', crit: 'var(--paper-crit)' }[lvl];
-  if (scKey === 'fertigung') {
+  if (look() === 'fertigung') {
     for (let i = 0; i < shown; i++) {
       const row = Math.floor(i / 4), col = i % 4;
       el('rect', { x: W / 2 - 36 + col * 18 + (row % 2) * 4, y: -12 - row * 11, width: 16, height: 10, rx: 1.5, fill, stroke: 'var(--paper-edge)' }, pg);
     }
-  } else if (scKey === 'behoerde') {
+  } else if (look() === 'behoerde') {
     for (let i = 0; i < shown; i++) {
       const jitter = [0, 3, -2, 1, -3, 2][i % 6];
       el('rect', { x: W / 2 - 32 + jitter, y: -6 - i * 4, width: 64, height: 5, rx: 1, fill, stroke: 'var(--paper-edge)', 'stroke-width': 0.8 }, pg);
@@ -543,7 +571,7 @@ function drawPile(pg, count) {
     }
   }
   if (count > maxL) {
-    const top = scKey === 'behoerde' ? -6 - shown * 4 : scKey === 'fertigung' ? -12 - Math.ceil(shown / 4) * 11 : -7 - Math.ceil(shown / 6) * 9;
+    const top = look() === 'behoerde' ? -6 - shown * 4 : look() === 'fertigung' ? -12 - Math.ceil(shown / 4) * 11 : -7 - Math.ceil(shown / 6) * 9;
     const t = el('text', { x: W / 2, y: top - 4, 'text-anchor': 'middle', class: 'title' }, pg); t.textContent = `+${count - maxL}`;
   }
 }
@@ -562,7 +590,7 @@ function renderLive() {
     if (n.type === 'queue') {
       const len = n.items.length, lvl = stauLevel(len);
       drawPile(pile, len);
-      const word = scKey === 'behoerde' ? (len === 1 ? 'Akte' : 'Akten') : itemsW();
+      const word = look() === 'behoerde' ? (len === 1 ? 'Akte' : 'Akten') : itemsW();
       const t = txt(`${lvl === 'crit' ? '⛔ Stau · ' : lvl === 'warn' ? '⚠ ' : ''}${len} ${word}`, 'title');
       if (lvl !== 'ok') {
         t.setAttribute('style', `fill:var(--${lvl})`);
@@ -584,8 +612,8 @@ function renderLive() {
       }
       const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live);
       t.textContent = `✓ ${n.done}`;
-    } else if (n.type === 'source') txt(`${n.created} ${scKey === 'behoerde' ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
-    else if (n.type === 'sink') txt(`${n.count} ${scKey === 'behoerde' ? 'Bescheide' : 'fertig'}`);
+    } else if (n.type === 'source') txt(`${n.created} ${look() === 'behoerde' ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
+    else if (n.type === 'sink') txt(`${n.count} ${look() === 'behoerde' ? 'Bescheide' : 'fertig'}`);
   }
 }
 
@@ -597,10 +625,10 @@ function renderDots(now) {
     const a = byId(m.from), b = byId(m.to); if (!a || !b) continue;
     const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
     const x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p;
-    if (scKey === 'behoerde') {
+    if (look() === 'behoerde') {
       el('rect', { x: x - 5, y: y - 6.5, width: 10, height: 13, rx: 1, fill: 'var(--paper)', stroke: 'var(--muted)', 'stroke-width': 1 }, gDots);
       el('path', { d: `M${x - 3},${y - 3} h6 M${x - 3},${y} h6 M${x - 3},${y + 3} h4`, stroke: 'var(--muted)', 'stroke-width': 0.8 }, gDots);
-    } else if (scKey === 'fertigung') {
+    } else if (look() === 'fertigung') {
       el('rect', { x: x - 6, y: y - 5, width: 12, height: 10, rx: 1.5, fill: 'var(--paper-warn)', stroke: 'var(--paper-edge)' }, gDots);
     } else el('circle', { cx: x, cy: y, r: 5, fill: nodeColor(a), stroke: 'var(--panel)', 'stroke-width': 1.5 }, gDots);
   }
@@ -749,7 +777,9 @@ function renderSide() {
       if (from.routing === 'prozent') h += field('Anteil (%)', `<input type="number" min="0" data-link="${sel.idx}" value="${+l.weight || 0}">`);
     } else h += `<p class="muted small">Die Fehlerquote stellst du beim Bot „${esc(from.name)}“ ein.</p>`;
     h += '<div class="row"><button id="sideDel">Verbindung löschen</button></div>';
-  } else if (sideMode === 'variants') h += variantsPanel();
+  } else if (sideMode === 'importStart') h += importStartPanel();
+  else if (sideMode === 'import') h += importPanel();
+  else if (sideMode === 'variants') h += variantsPanel();
   else if (sideMode === 'experiment') h += experimentPanel();
   else h += overviewPanel(u);
   side.innerHTML = h;
@@ -778,7 +808,7 @@ function activityEditor(o, u) {
   const W_ = sc().worker;
   let h = '<h3>Besetzung</h3><div class="seg">' +
     ['mensch', 'bot', 'extern'].map(w => `<button data-worker="${w}" class="${o.worker === w ? 'on' : ''}">${
-      { mensch: '👤 Mensch', bot: '🤖 ' + esc(scKey === 'behoerde' ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
+      { mensch: '👤 Mensch', bot: '🤖 ' + esc(look() === 'behoerde' ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
   if (calOn()) {
     const c = model.settings.calendar;
     h += `<p class="small ${o.worker === 'mensch' ? 'muted' : 'good'}">${o.worker === 'mensch'
@@ -871,14 +901,19 @@ function routingEditor(o) {
 function overviewPanel(u) {
   const s = model.settings;
   let h = `<h2>Szenario: ${esc(sc().label)}</h2>`;
-  if (scKey === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
+  if (look() === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
     und werden von Menschen oder Bots bearbeitet; am Ende steht der Bescheid. Wachsende Aktenstapel zeigen Staus.
     Mit „⇄“ am Arbeitsplatz tauschst du Mensch gegen Bot.</p>`;
+  if (model.importInfo) {
+    const ii = model.importInfo, nw = (ii.result && ii.result.warnings.length) || 0;
+    h += `<div class="box small">📥 Importiert aus <b>${esc(ii.file)}</b> (${esc(ii.format)})${nw ? ` · ${nw} Hinweis${nw > 1 ? 'e' : ''}` : ''}
+      <div class="row"><button id="btnImpEdit">Abbildung bearbeiten</button></div></div>`;
+  }
   const errs = validate(model);
   if (errs.length) h += '<h3>Modellprüfung</h3>' + errs.map(e => `<p class="err">⚠ ${esc(e)}</p>`).join('');
   h += overallResults();
   h += potentialBlock();
-  if (lastResults && lastResults.series) h += chartBlock(queueIds(), `${scKey === 'behoerde' ? 'Arbeitsvorrat in den Körben' : 'Warteschlangen'} im Zeitverlauf`);
+  if (lastResults && lastResults.series) h += chartBlock(queueIds(), `${look() === 'behoerde' ? 'Arbeitsvorrat in den Körben' : 'Warteschlangen'} im Zeitverlauf`);
   h += '<h3>Simulation</h3>';
   h += calendarSettings();
   h += field(`Laufzeit (${u})${calOn() ? ` <span class="muted">= ${fmt(s.duration / WEEK, 1)} Wochen</span>` : ''}`, `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
@@ -902,8 +937,10 @@ function overviewPanel(u) {
     5. 📌 Referenz merken, Änderungen machen, neu rechnen – die Differenz wird angezeigt.<br>
     6. 🗂 Varianten speichert verschiedene Stände und vergleicht sie gemeinsam.<br>
     7. 🧪 Experiment variiert einen Wert (z. B. Anzahl Plätze) und sucht das Optimum.<br>
-    8. 🎨 Objekt antippen → „Darstellung & Texte“: eigene Symbole, Farben, Untertitel und Notizen.</p>`;
-  h += `<p class="muted small ver">FlussSim ${APP_VERSION}</p>`;
+    8. 🎨 Objekt antippen → „Darstellung & Texte“: eigene Symbole, Farben, Untertitel und Notizen.<br>
+    9. 📥 Import übernimmt BPMN-Modelle und Aktivitätsdiagramme als neues Szenario.</p>
+    <div class="row"><button id="btnImpOpen">📥 Prozess importieren</button></div>`;
+  h += `<p class="muted small ver">Flowtomation ${APP_VERSION}</p>`;
   return h;
 }
 
@@ -929,7 +966,7 @@ function bindSide(side) {
     save(); buildHeader(); renderSide();
   });
   const dup = $('#sideDup'); if (dup) dup.onclick = () => duplicate(byId(sel.id));
-  bindVariants(side); bindExperiment(side);
+  bindVariants(side); bindExperiment(side); bindImport(side);
   side.querySelectorAll('[data-link]').forEach(inp => inp.onchange = () => { model.links[+inp.dataset.link].weight = +inp.value; changed(); });
   side.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => {
     model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value.trim();
@@ -1312,6 +1349,7 @@ function toggleMode(m) {
 function updateModeButtons() {
   $('#btnVariants').classList.toggle('on', sideMode === 'variants');
   $('#btnExp').classList.toggle('on', sideMode === 'experiment');
+  $('#btnImport').classList.toggle('on', sideMode === 'importStart' || sideMode === 'import');
 }
 
 // Balkendiagramm (horizontal) mit 95-%-Konfidenzintervall
@@ -1483,7 +1521,7 @@ function ensureExp() {
 function experimentPanel() {
   let h = `<h2>🧪 Experiment: Wert variieren</h2>
     <p class="muted small">Rechnet für jeden Wert ${model.settings.trials} Versuche mit denselben Zufallszahlen und zeigt, wie sich Durchlaufzeit
-    und Kosten verändern. Beispiel: „Wie viele Plätze braucht ${scKey === 'behoerde' ? 'die Fachprüfung' : 'der Engpass'}, damit ${esc(itemsW())} im Schnitt nach höchstens 24 Stunden erledigt sind?“
+    und Kosten verändern. Beispiel: „Wie viele Plätze braucht ${look() === 'behoerde' ? 'die Fachprüfung' : 'der Engpass'}, damit ${esc(itemsW())} im Schnitt nach höchstens 24 Stunden erledigt sind?“
     Mit einem Ziel sucht das Experiment den günstigsten Wert, der es erfüllt.</p>`;
   const e = ensureExp();
   if (!e) return h + '<p class="muted">Das Modell hat keine veränderbaren Werte.</p>' + backButton();
@@ -1569,6 +1607,176 @@ function bindExperiment(side) {
   const back = $('#btnBack'); if (back) back.onclick = () => toggleMode(null);
 }
 
+// ---------- Import: BPMN, UML-Aktivitätsdiagramm (XMI), PlantUML ----------
+const IMPORT_DEMO = `@startuml
+title Beispiel: Antrag auf Parkausweis
+|Bürgerservice|
+start
+:Antrag annehmen;
+:Daten erfassen; <<system>>
+|Fachamt|
+if (Unterlagen vollständig?) then (ja (85 %))
+  :Antrag prüfen;
+else (nein)
+  :Unterlagen nachfordern;
+  :Antwort abwarten<
+  :Antrag prüfen;
+endif
+:Bescheid erstellen;
+stop
+@enduml`;
+const BASES = { behoerde: 'Behörde (Körbe, Akten, Bescheid)', allgemein: 'Allgemein', fertigung: 'Fertigung' };
+const WORKER_LABEL = { mensch: '👤 Mensch', bot: '🤖 Bot / System', extern: '⏳ Wartezeit' };
+let importError = '';
+
+function openImport() { sideMode = 'importStart'; sel = null; importError = ''; document.body.classList.remove('panelHidden'); updateModeButtons(); render(); renderSide(); $('#side').scrollTop = 0; }
+function importStartPanel() {
+  return `<h2>📥 Prozess importieren</h2>
+    <p class="small">Übernimmt ein Prozessmodell und erzeugt daraus einen <b>änderbaren Entwurf als neues Szenario</b>.
+    Aufgaben werden zu Arbeitsplätzen (Mensch, Bot oder Wartezeit), davor kommen Körbe. Verzweigungen werden zu Anteilen in %, Lanes zu Farben.</p>
+    <p class="muted small">Unterstützt: <b>BPMN 2.0</b> (.bpmn/.xml, z. B. aus Camunda, bpmn.io, Signavio, ADONIS, Bizagi) ·
+    <b>UML-Aktivitätsdiagramme</b> als XMI (.xmi/.uml, z. B. Enterprise Architect, Papyrus, MagicDraw) ·
+    <b>PlantUML</b>-Aktivitätsdiagramme (.puml oder als Text).</p>
+    <div class="row"><button id="btnImpFile" class="primary">📄 Datei auswählen</button></div>
+    <h3>… oder Text einfügen</h3>
+    <textarea id="impText" rows="7" placeholder="BPMN-XML, XMI oder PlantUML hier einfügen"></textarea>
+    <div class="row"><button id="btnImpText">Text einlesen</button><button id="btnImpDemo">Beispiel einsetzen</button></div>
+    ${importError ? `<p class="err small">⚠ ${esc(importError)}</p>` : ''}
+    <p class="muted small">Tipp: Anteile an Verzweigungen werden aus Beschriftungen wie „ja (80 %)“ übernommen, sonst gleich verteilt.
+    Zeitereignisse mit Dauer (z. B. P14D) werden zu Wartezeiten. Service- und Skript-Aufgaben werden als Bot vorgeschlagen.</p>` + backButton();
+}
+function importFromText(text, fileName) {
+  let g;
+  try { g = FlowImport.parseAny(text, fileName); }
+  catch (e) { importError = e.message; sideMode = 'importStart'; renderSide(); return false; }
+  const prev = scKey;
+  stopSim(true); save();
+  const key = 'imp-' + Math.random().toString(36).slice(2, 8);
+  const label = (g.name || String(fileName || '').replace(/\.[^.]+$/, '') || 'Import').slice(0, 60);
+  customs.push({ key, label, base: 'behoerde' }); saveCustoms();
+  scKey = key; localStorage.setItem(SC_STORE, key);
+  sel = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null; lastResults = null; lastTrials = null;
+  const info = { file: fileName || 'eingefügter Text', format: g.format, date: new Date().toISOString(), prevKey: prev,
+    graph: FlowImport.graphToJSON(g), opts: { base: 'behoerde', queues: true, mapping: {} }, done: false };
+  model = { settings: clone(SC.behoerde.example().settings), objects: [], links: [], variants: [] };
+  buildFromImport(info);
+  localStorage.setItem(storeKey() + ':entwurf', JSON.stringify(model));
+  save(); buildHeader();
+  sideMode = 'import'; importError = '';
+  render(); renderSide(); fitView(); $('#side').scrollTop = 0;
+  setHint(`„${label}“ als neues Szenario angelegt – Abbildung rechts prüfen`, true);
+  return true;
+}
+// Modell aus dem gespeicherten Graphen neu erzeugen
+function buildFromImport(info) {
+  const r = FlowImport.toModel(FlowImport.graphFromJSON(info.graph), info.opts);
+  info.result = r.info;
+  model = normalize({ settings: model.settings, objects: r.objects, links: r.links, variants: model.variants || [], importInfo: info });
+  tuneArrivals(model);
+  info.built = modelHash();
+}
+const modelHash = () => JSON.stringify([model.objects.map(o => [o.id, o.type, o.worker, o.name, o.servers, o.dist]), model.links.map(l => [l.from, l.to, l.weight])]);
+// Aufkommen so wählen, dass der am stärksten belastete Personal-Schritt zu etwa 65 % ausgelastet ist
+function tuneArrivals(m) {
+  const srcs = m.objects.filter(o => o.type === 'source');
+  if (!srcs.length) return;
+  const visits = {}, outs = {};
+  for (const o of m.objects) { visits[o.id] = 0; outs[o.id] = []; }
+  for (const l of m.links) if (!l.error && outs[l.from]) outs[l.from].push(l);
+  let flow = {}; for (const s of srcs) flow[s.id] = 1 / srcs.length;
+  for (let it = 0; it < 300 && Object.keys(flow).length; it++) {
+    const next = {};
+    for (const [id, f] of Object.entries(flow)) {
+      if (f < 1e-6) continue;
+      visits[id] += f;
+      const o = m.objects.find(x => x.id === id), ls = outs[id];
+      if (!ls.length) continue;
+      const tot = o.routing === 'prozent' ? ls.reduce((a, l) => a + (+l.weight || 0), 0) || ls.length : ls.length;
+      for (const l of ls) next[l.to] = (next[l.to] || 0) + f * (o.routing === 'prozent' ? (+l.weight || 0) / tot : 1 / ls.length);
+    }
+    flow = next;
+  }
+  const c = m.settings.calendar || {};
+  const dutyPerWeek = c.on ? c.workDays.reduce((a, d) => a + (d ? 1 : 0), 0) * Math.max(60, c.workEnd - c.workStart) : WEEK;
+  let worst = 0;
+  for (const o of m.objects) if (o.type === 'activity' && o.worker === 'mensch') worst = Math.max(worst, visits[o.id] * distMean(o.dist) / Math.max(1, +o.servers || 1));
+  if (!worst) return;
+  const perWeek = 0.65 * dutyPerWeek / worst;
+  for (const s of srcs) {   // weeklyVolume berücksichtigt Aufkommensprofil und Losgröße
+    const per1 = weeklyVolume({ ...s, dist: { a: 1 } });
+    s.dist = { type: 'exp', a: +Math.max(0.1, per1 / (perWeek / srcs.length)).toFixed(1) };
+  }
+  m.importInfo && (m.importInfo.volume = Math.round(perWeek));
+}
+function importPanel() {
+  const info = model.importInfo;
+  if (!info) { sideMode = null; return overviewPanel(esc(model.settings.unit || 'Minuten')); }
+  const r = info.result || { mapped: [], warnings: [], counts: {}, lanes: [] }, c = r.counts || {};
+  const cust = customs.find(x => x.key === scKey) || { label: '', base: 'behoerde' };
+  let h = `<h2>📥 Import-Entwurf prüfen</h2>
+    <p class="small">Aus <b>${esc(info.file)}</b> (${esc(info.format)}) wurden <b>${c.tasks || 0} Arbeitsschritte</b>${c.waits ? `, ${c.waits} Wartezeit${c.waits > 1 ? 'en' : ''}` : ''},
+    ${c.gateways || 0} Verzweigungen/Ereignisse und ${c.ends || 0} Ende(n) übernommen. Änderungen hier erzeugen das Modell links sofort neu.</p>`;
+  h += field('Name des Szenarios', `<input id="impName" value="${esc(cust.label)}">`);
+  h += field('Begriffe & Grafik wie', `<select id="impBase">${Object.entries(BASES).map(([k, v]) => `<option value="${k}" ${k === info.opts.base ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
+  h += `<label class="f"><span>${look() === 'behoerde' ? 'Körbe' : 'Warteschlangen'} vor den Arbeitsschritten<br><span class="muted small">zeigen Staus als Stapel</span></span>
+    <input type="checkbox" id="impQueues" ${info.opts.queues !== false ? 'checked' : ''} style="width:auto"></label>`;
+  h += `<h3>Abbildung der Schritte (${r.mapped.length})</h3><table><tr><th>Schritt im Modell</th><th>wird zu</th></tr>`;
+  for (const m of r.mapped) h += `<tr><td>${esc(m.name)}<br><span class="muted small">${esc(m.type)}${m.lane ? ' · ' + esc(m.lane) : ''}${m.why && m.why !== 'von Hand' ? ' · ' + esc(m.why) : ''}</span></td>
+    <td><select data-map="${esc(m.id)}" style="max-width:150px">${Object.entries(WORKER_LABEL).map(([k, v]) => `<option value="${k}" ${m.worker === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`;
+  h += '</table>';
+  if (r.lanes && r.lanes.length) {
+    const colors = {}; for (const o of model.objects) if (o.color && o.desc && /^Rolle: /.test(o.desc)) colors[o.desc.split('\n')[0].slice(7)] = o.color;
+    h += `<h3>Rollen (Lanes) → Farben</h3><div class="legend">${r.lanes.map(l => `<span><i class="sw" style="height:10px;background:${colors[l] || 'var(--line)'}"></i>${esc(l)}</span>`).join('')}</div>`;
+  }
+  h += `<h3>Hinweise zur Übernahme</h3>`;
+  h += r.warnings.length ? r.warnings.map(w => `<p class="warn small">⚠ ${esc(w)}</p>`).join('') : '<p class="good small">✓ Alles ohne Vereinfachungen übernommen.</p>';
+  h += `<p class="muted small">Annahmen für den Entwurf: Bearbeitungszeit Dreieck(4; 7; 12) ${unitShort()} je Schritt, Bots 80 % schneller,
+    Wartezeiten 1 Tag (oder Dauer aus dem Zeitereignis), Aufkommen ≈ ${fmt(info.volume || 0, 0)} pro Woche, damit der am stärksten belastete Schritt
+    zu etwa 65 % ausgelastet ist. Alles lässt sich danach am Objekt ändern.</p>`;
+  h += `<div class="row"><button id="btnImpDone" class="primary">✔ Entwurf übernehmen</button><button id="btnImpDrop">✖ Import verwerfen</button></div>`;
+  return h;
+}
+function rebuildImport() {
+  const info = model.importInfo;
+  if (info.built && modelHash() !== info.built && !confirm('Das Modell wurde seit dem Import von Hand geändert. Beim Neu-Erzeugen gehen diese Änderungen verloren. Fortfahren?')) { renderSide(); return; }
+  buildFromImport(info);
+  localStorage.setItem(storeKey() + ':entwurf', JSON.stringify(model));
+  changed(); fitView();
+}
+function deleteScenario(k, back) {
+  customs = customs.filter(c => c.key !== k); saveCustoms();
+  for (const suf of ['', ':entwurf']) localStorage.removeItem(STORE + ':' + k + suf);
+  scKey = scDef(back) ? back : 'behoerde'; localStorage.setItem(SC_STORE, scKey);
+  sel = null; sideMode = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null;
+  load(); buildHeader(); render(); renderSide(); fitView();
+}
+function bindImport(side) {
+  const f = $('#btnImpFile'); if (f) f.onclick = () => $('#fileImp').click();
+  const t = $('#btnImpText'); if (t) t.onclick = () => { const v = $('#impText').value; if (v.trim()) importFromText(v, 'eingefügter Text'); };
+  const d = $('#btnImpDemo'); if (d) d.onclick = () => { $('#impText').value = IMPORT_DEMO; };
+  const info = model.importInfo;
+  const nm = $('#impName');
+  if (nm) nm.onchange = () => { const c = customs.find(x => x.key === scKey); if (c && nm.value.trim()) { c.label = nm.value.trim(); saveCustoms(); buildHeader(); renderSide(); } };
+  const base = $('#impBase');
+  if (base) base.onchange = () => {
+    const c = customs.find(x => x.key === scKey); if (c) { c.base = base.value; saveCustoms(); }
+    info.opts.base = base.value; model.settings = { ...model.settings, ...clone(SC[base.value].example().settings), names: model.settings.names, itemsName: model.settings.itemsName };
+    if (!model.settings.calendar) model.settings.calendar = { ...CAL_DEFAULT };
+    buildHeader(); rebuildImport();
+  };
+  const q = $('#impQueues'); if (q) q.onchange = () => { info.opts.queues = q.checked; rebuildImport(); };
+  side.querySelectorAll('[data-map]').forEach(s => s.onchange = () => { info.opts.mapping = { ...(info.opts.mapping || {}), [s.dataset.map]: s.value }; rebuildImport(); });
+  const done = $('#btnImpDone'); if (done) done.onclick = () => { info.done = true; save(); sideMode = null; updateModeButtons(); renderSide(); setHint('Entwurf übernommen – jetzt ▶ Start oder ⏩ Ergebnis', true); };
+  const drop = $('#btnImpDrop'); if (drop) drop.onclick = () => { if (confirm(`Import „${sc().label}“ verwerfen? Das Szenario wird gelöscht.`)) deleteScenario(scKey, info.prevKey); };
+  const re = $('#btnImpEdit'); if (re) re.onclick = () => { sideMode = 'import'; renderSide(); $('#side').scrollTop = 0; };
+  const st = $('#btnImpOpen'); if (st) st.onclick = openImport;
+}
+$('#fileImp').onchange = async e => {
+  const file = e.target.files[0]; if (!file) return;
+  importFromText(await file.text(), file.name);
+  e.target.value = '';
+};
+
 // ---------- Diagramm: Vorrat im Zeitverlauf ----------
 function queueIds() { return model.objects.filter(o => o.type === 'queue').map(o => o.id); }
 function seriesColor(id) { const i = queueIds().indexOf(id); return `var(--s${(i % 8) + 1})`; }
@@ -1619,7 +1827,7 @@ function chartBlock(ids, title) {
     ${calOn() ? '<span><i class="sw" style="height:10px;background:var(--line);opacity:.6"></i>außerhalb der Dienstzeit</span>' : ''}</div>`;
   return `<h3>${esc(title)}</h3><div class="chart" data-ids="${ids.join(',')}" data-tmax="${tmax}" data-pl="${padL}" data-pr="${padR}" data-w="${Wc}">
     <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="${esc(title)}">${g}</svg><div class="tip"></div></div>${legend}
-    <p class="muted small">Anzahl wartender ${esc(itemsW())} je ${scKey === 'behoerde' ? 'Korb' : 'Warteschlange'} (Lauf mit Startwert ${model.settings.seed}).</p>`;
+    <p class="muted small">Anzahl wartender ${esc(itemsW())} je ${look() === 'behoerde' ? 'Korb' : 'Warteschlange'} (Lauf mit Startwert ${model.settings.seed}).</p>`;
 }
 function shortName(n) { return n.length > 16 ? n.slice(0, 15) + '…' : n; }
 function bindChart(div) {
@@ -1709,27 +1917,33 @@ $('#btnTrials').onclick = () => {
 $('#btnPotential').onclick = runPotential;
 $('#btnVariants').onclick = () => toggleMode('variants');
 $('#btnExp').onclick = () => toggleMode('experiment');
+$('#btnImport').onclick = () => (sideMode === 'importStart' && !sel ? toggleMode(null) : openImport());
 
 // ---------- Datei ----------
 $('#fileMenu').onchange = e => {
   const v = e.target.value; e.target.value = '';
   if (v === 'new' && confirm('Aktuelles Modell verwerfen? Gespeicherte Varianten bleiben erhalten.')) { model = normalize({ settings: model.settings, objects: [], links: [], variants: model.variants }); sel = null; changed(); }
-  if (v === 'example' && confirm(`Beispiel „${sc().label}“ laden? Das aktuelle Modell wird ersetzt, gespeicherte Varianten bleiben erhalten.`)) { model = normalize({ ...sc().example(), variants: model.variants }); sel = null; changed(); fitView(); }
+  if (v === 'example' && confirm(sc().custom ? `Import-Entwurf von „${sc().label}“ wiederherstellen? Das aktuelle Modell wird ersetzt, Varianten bleiben erhalten.` : `Beispiel „${sc().label}“ laden? Das aktuelle Modell wird ersetzt, gespeicherte Varianten bleiben erhalten.`)) { model = normalize({ ...sc().example(), variants: model.variants }); sel = null; changed(); fitView(); }
   if (v === 'export') {
-    const data = JSON.stringify({ ...model, scenario: scKey }, null, 2);
+    const data = JSON.stringify({ ...model, scenario: scKey, scenarioDef: sc().custom ? { label: sc().label, base: sc().base } : undefined }, null, 2);
     const file = new File([data], `modell-${scKey}.json`, { type: 'application/json' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'FlussSim-Modell' }).catch(() => {}); return; }
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'Flowtomation-Modell' }).catch(() => {}); return; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(file); a.download = file.name; a.click(); URL.revokeObjectURL(a.href);
   }
   if (v === 'import') $('#fileIn').click();
+  if (v === 'bpmn') openImport();
+  if (v === 'rename') { const c = customs.find(x => x.key === scKey), n = c && prompt('Neuer Name des Szenarios', c.label); if (n && n.trim()) { c.label = n.trim(); saveCustoms(); buildHeader(); renderSide(); } }
+  if (v === 'delete' && confirm(`Szenario „${sc().label}“ mit allen Varianten löschen?`)) deleteScenario(scKey, 'behoerde');
 };
 $('#fileIn').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const m = JSON.parse(await f.text());
     if (!Array.isArray(m.objects) || !Array.isArray(m.links)) throw new Error('Kein gültiges Modell');
-    if (m.scenario && SC[m.scenario] && m.scenario !== scKey) { save(); scKey = m.scenario; localStorage.setItem(SC_STORE, scKey); buildHeader(); }
+    if (m.scenario && !scDef(m.scenario) && m.scenarioDef) { customs.push({ key: m.scenario, label: m.scenarioDef.label, base: m.scenarioDef.base }); saveCustoms(); }
+    delete m.scenarioDef;
+    if (m.scenario && scDef(m.scenario) && m.scenario !== scKey) { save(); scKey = m.scenario; localStorage.setItem(SC_STORE, scKey); buildHeader(); }
     delete m.scenario;
     model = normalize(m); sel = null; changed(); fitView();
   } catch (err) { alert('Import fehlgeschlagen: ' + err.message); }
