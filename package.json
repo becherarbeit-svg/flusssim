@@ -1,9 +1,9 @@
 {
-  "name": "flusssim",
-  "version": "1.0.0",
+  "name": "flowtomation",
+  "version": "1.1.0",
   "private": true,
-  "description": "FlussSim – Prozesssimulation im Browser",
+  "description": "Flowtomation – Prozesssimulation im Browser",
   "scripts": {
-    "test": "node --test tests/engine.test.js && node tests/sw.test.js && node tests/ui.test.js"
+    "test": "node --test tests/engine.test.js tests/importer.test.js && node tests/sw.test.js && node tests/ui.test.js"
   }
 }

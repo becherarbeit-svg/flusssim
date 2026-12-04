@@ -1,6 +1,6 @@
-// Offline-Cache für FlussSim: erst Netz (für Updates), sonst gespeicherte Version
-const CACHE = 'flusssim-v6';
-const FILES = ['./', 'index.html', 'engine.js?v=1.0', 'scenarios.js?v=1.0', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
+// Offline-Cache für Flowtomation: erst Netz (für Updates), sonst gespeicherte Version
+const CACHE = 'flowtomation-v1';
+const FILES = ['./', 'index.html', 'engine.js?v=1.1', 'scenarios.js?v=1.1', 'importer.js?v=1.1', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(

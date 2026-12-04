@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="sid-1" name="Rechnungseingang">
+  <process id="sid-p" isExecutable="false">
+    <startEvent id="s1" name="Rechnung da"/>
+    <task id="t1" name="Rechnung scannen"/>
+    <exclusiveGateway id="g1" name="Betrag &gt; 1000 €?"/>
+    <task id="t2" name="Freigabe Leitung"/>
+    <task id="t3" name="Buchen"/>
+    <exclusiveGateway id="g2"/>
+    <endEvent id="e1"/>
+    <sequenceFlow id="f1" sourceRef="s1" targetRef="t1"/>
+    <sequenceFlow id="f2" sourceRef="t1" targetRef="g1"/>
+    <sequenceFlow id="f3" sourceRef="g1" targetRef="t2"><conditionExpression>${betrag &gt; 1000}</conditionExpression></sequenceFlow>
+    <sequenceFlow id="f4" sourceRef="g1" targetRef="g2" name="nein"/>
+    <sequenceFlow id="f5" sourceRef="t2" targetRef="g2"/>
+    <sequenceFlow id="f6" sourceRef="g2" targetRef="t3"/>
+    <sequenceFlow id="f7" sourceRef="t3" targetRef="e1"/>
+  </process>
+</definitions>

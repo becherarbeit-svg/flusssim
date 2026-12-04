@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Defs_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:collaboration id="Collab_1">
+    <bpmn:participant id="Part_1" name="Wohngeldstelle" processRef="Proc_1" />
+  </bpmn:collaboration>
+  <bpmn:process id="Proc_1" name="Wohngeldantrag" isExecutable="false">
+    <bpmn:laneSet id="LS_1">
+      <bpmn:lane id="Lane_Post" name="Poststelle"><bpmn:flowNodeRef>Start_1</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Erfassen</bpmn:flowNodeRef></bpmn:lane>
+      <bpmn:lane id="Lane_SB" name="Sachbearbeitung">
+        <bpmn:flowNodeRef>GW_Voll</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Fach</bpmn:flowNodeRef><bpmn:flowNodeRef>GW_Split</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Stellung</bpmn:flowNodeRef><bpmn:flowNodeRef>GW_Join</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Bescheid</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>T_Nachf</bpmn:flowNodeRef><bpmn:flowNodeRef>Ev_Frist</bpmn:flowNodeRef><bpmn:flowNodeRef>End_OK</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>B_Timer</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Esk</bpmn:flowNodeRef><bpmn:flowNodeRef>End_Esk</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_IT" name="IT-System"><bpmn:flowNodeRef>T_Pruef</bpmn:flowNodeRef><bpmn:flowNodeRef>T_Gebuehr</bpmn:flowNodeRef></bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_1" name="Antrag eingegangen" />
+    <bpmn:userTask id="T_Erfassen" name="Antrag erfassen" />
+    <bpmn:serviceTask id="T_Pruef" name="Daten prüfen" />
+    <bpmn:exclusiveGateway id="GW_Voll" name="Vollständig?" default="F_ja" />
+    <bpmn:userTask id="T_Fach" name="Fachlich&#10;prüfen"><bpmn:documentation>Prüfung nach WoGG</bpmn:documentation></bpmn:userTask>
+    <bpmn:sendTask id="T_Nachf" name="Unterlagen nachfordern" />
+    <bpmn:intermediateCatchEvent id="Ev_Frist" name="14 Tage warten">
+      <bpmn:timerEventDefinition id="TD_1"><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">P14D</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:intermediateCatchEvent>
+    <bpmn:parallelGateway id="GW_Split" />
+    <bpmn:serviceTask id="T_Gebuehr" name="Gebühr berechnen" />
+    <bpmn:userTask id="T_Stellung" name="Stellungnahme einholen" />
+    <bpmn:parallelGateway id="GW_Join" />
+    <bpmn:userTask id="T_Bescheid" name="Bescheid erstellen" />
+    <bpmn:boundaryEvent id="B_Timer" name="Frist überschritten" attachedToRef="T_Bescheid" cancelActivity="true">
+      <bpmn:timerEventDefinition id="TD_2"><bpmn:timeDuration>PT8H</bpmn:timeDuration></bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:manualTask id="T_Esk" name="Eskalation an Leitung" />
+    <bpmn:endEvent id="End_OK" name="Bescheid versandt" />
+    <bpmn:endEvent id="End_Esk" name="Eskaliert" />
+    <bpmn:textAnnotation id="Ann_1"><bpmn:text>dauert oft lange</bpmn:text></bpmn:textAnnotation>
+    <bpmn:association id="As_1" sourceRef="T_Fach" targetRef="Ann_1" />
+    <bpmn:sequenceFlow id="F1" sourceRef="Start_1" targetRef="T_Erfassen" />
+    <bpmn:sequenceFlow id="F2" sourceRef="T_Erfassen" targetRef="T_Pruef" />
+    <bpmn:sequenceFlow id="F3" sourceRef="T_Pruef" targetRef="GW_Voll" />
+    <bpmn:sequenceFlow id="F_ja" name="ja (80 %)" sourceRef="GW_Voll" targetRef="T_Fach" />
+    <bpmn:sequenceFlow id="F_nein" name="nein" sourceRef="GW_Voll" targetRef="T_Nachf" />
+    <bpmn:sequenceFlow id="F4" sourceRef="T_Nachf" targetRef="Ev_Frist" />
+    <bpmn:sequenceFlow id="F5" sourceRef="Ev_Frist" targetRef="T_Pruef" />
+    <bpmn:sequenceFlow id="F6" sourceRef="T_Fach" targetRef="GW_Split" />
+    <bpmn:sequenceFlow id="F7" sourceRef="GW_Split" targetRef="T_Gebuehr" />
+    <bpmn:sequenceFlow id="F8" sourceRef="GW_Split" targetRef="T_Stellung" />
+    <bpmn:sequenceFlow id="F9" sourceRef="T_Gebuehr" targetRef="GW_Join" />
+    <bpmn:sequenceFlow id="F10" sourceRef="T_Stellung" targetRef="GW_Join" />
+    <bpmn:sequenceFlow id="F11" sourceRef="GW_Join" targetRef="T_Bescheid" />
+    <bpmn:sequenceFlow id="F12" sourceRef="T_Bescheid" targetRef="End_OK" />
+    <bpmn:sequenceFlow id="F13" sourceRef="B_Timer" targetRef="T_Esk" />
+    <bpmn:sequenceFlow id="F14" sourceRef="T_Esk" targetRef="End_Esk" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Dia_1">
+    <bpmndi:BPMNPlane id="Plane_1" bpmnElement="Collab_1">
+      <bpmndi:BPMNShape id="S_Start" bpmnElement="Start_1"><dc:Bounds x="180" y="100" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Erf" bpmnElement="T_Erfassen"><dc:Bounds x="260" y="78" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Pruef" bpmnElement="T_Pruef"><dc:Bounds x="410" y="480" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Fach" bpmnElement="T_Fach"><dc:Bounds x="620" y="250" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Nachf" bpmnElement="T_Nachf"><dc:Bounds x="620" y="350" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Geb" bpmnElement="T_Gebuehr"><dc:Bounds x="850" y="480" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="S_Stell" bpmnElement="T_Stellung"><dc:Bounds x="850" y="250" width="100" height="80" /></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

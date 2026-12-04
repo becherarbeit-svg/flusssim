@@ -1,4 +1,4 @@
-# FlussSim im Vergleich zu etablierten Simulationswerkzeugen
+# Flowtomation im Vergleich zu etablierten Simulationswerkzeugen
 
 Stand: Dezember 2026. Verglichen wurde mit verbreiteten Werkzeugen für ereignisdiskrete Prozesssimulation:
 
@@ -9,7 +9,7 @@ Grundlage sind die öffentlich beschriebenen Funktionsumfänge dieser Produkte, 
 
 ## Funktionsvergleich
 
-| Funktion | Etablierte Anbieter | FlussSim |
+| Funktion | Etablierte Anbieter | Flowtomation |
 |---|---|---|
 | Ereignisdiskrete Simulation mit Warteschlangen, Arbeitsplätzen und Verteilungen | alle | ✅ |
 | Animation des Ablaufs | alle | ✅ (mit Aktenstapeln und Stau-Farben) |
@@ -22,6 +22,7 @@ Grundlage sind die öffentlich beschriebenen Funktionsumfänge dieser Produkte, 
 | **Szenario-Manager** (Varianten speichern und gemeinsam vergleichen) | SIMUL8 Scenario Manager, Arena Process Analyzer, Simio Experiments, AnyLogic Compare Runs | ✅ **neu** |
 | **Parameter-Experiment und Optimierung** (Wertebereich durchrechnen, Optimum finden) | OptQuest (SIMUL8, Arena, Simio), AnyLogic Parameter Variation und Optimization, FlexSim Experimenter | ✅ **neu** (Rastersuche mit Ziel) |
 | Eigene Symbole, Farben und Beschriftungen | alle | ✅ **neu** |
+| **Import von BPMN 2.0 und UML-Aktivitätsdiagrammen** | Signavio, Bizagi, ARIS, Camunda Optimize (BPMN); SIMUL8 nur über Zusatzwerkzeuge | ✅ **neu in 1.1** (BPMN, XMI, PlantUML) |
 | Fehler- und Nacharbeitsschleifen | alle (über Routing) | ✅ Fehlerquote mit Clearing |
 | Geteilte Ressourcenpools (eine Person bedient mehrere Stationen) | SIMUL8 Resources, Arena, AnyLogic | ❌ (Idee für später) |
 | Fallarten, Attribute und Prioritäten | alle | ❌ (Idee für später) |
@@ -43,7 +44,7 @@ Aus den Lücken wurden die drei Funktionen gewählt, die für die Frage „Lohnt
    - Das Ergebnis zeigt Balkendiagramm, Konfidenzintervalle, die Differenz zum aktuellen Stand und die schnellste sowie die günstigste Variante.
 3. **Parameter-Experiment mit Zielsuche.** Das ist der einfache Kern dessen, was OptQuest oder die Parameter Variation von AnyLogic leisten.
    - Ein Wert wird über einen Bereich variiert, etwa die Anzahl der Plätze, die Bearbeitungszeit, die Effizienz oder Fehlerquote eines Bots, das Aufkommen oder eine Kapazität.
-   - Mit einem Ziel für die Durchlaufzeit empfiehlt FlussSim den günstigsten Wert, der das Ziel erfüllt.
+   - Mit einem Ziel für die Durchlaufzeit empfiehlt Flowtomation den günstigsten Wert, der das Ziel erfüllt.
    - Diesen Wert übernimmt ein Klick ins Modell.
 
 ## Ideen für spätere Ausbaustufen
