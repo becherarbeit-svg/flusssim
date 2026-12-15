@@ -656,7 +656,10 @@
     return g;
   }
 
-  const API = { parseXml, parseAny, parseBpmn, parseXmi, parsePlantUml, toModel, isoMinutes, graphToJSON, graphFromJSON };
+  // Layout für Modelle ohne Diagramm-Koordinaten (z. B. aus einer Beschreibung)
+  function autoLayout(objects, links) { layout(objects, links, { nodes: new Map() }, backEdges(objects, links)); }
+
+  const API = { parseXml, parseAny, parseBpmn, parseXmi, parsePlantUml, toModel, isoMinutes, graphToJSON, graphFromJSON, autoLayout };
   global.FlowImport = API;
   if (typeof module !== 'undefined') module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);
