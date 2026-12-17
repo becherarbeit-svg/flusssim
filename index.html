@@ -167,7 +167,7 @@
     <button id="btnPlay" class="primary">▶ Start</button>
     <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
     <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
-    <span id="clock">bereit · v1.3</span>
+    <span id="clock">bereit · v1.4</span>
   </div>
   <div class="grp">
     <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
@@ -209,14 +209,14 @@
   <aside id="side"></aside>
 </main>
 
-<script src="engine.js?v=1.3"></script>
-<script src="scenarios.js?v=1.3"></script>
-<script src="importer.js?v=1.3"></script>
-<script src="baukasten.js?v=1.3"></script>
+<script src="engine.js?v=1.4"></script>
+<script src="scenarios.js?v=1.4"></script>
+<script src="importer.js?v=1.4"></script>
+<script src="baukasten.js?v=1.4"></script>
 <script>
 'use strict';
 const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS, MODES, tripMinutes } = SimEngine;
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const SC = SimScenarios, PROFILES = SC.PROFILES;
 const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 const $ = s => document.querySelector(s);
@@ -341,6 +341,8 @@ const KEY_LABEL = {
               'Ø Bestand im System': 'Ø Anträge in Bearbeitung', 'Bestand am Ende': 'Offene Anträge am Ende',
               'Anteil mit Clearing %': 'Anteil mit Clearing (%)', 'Kosten je Fall': 'Kosten je Bescheid', 'Klärfälle': 'Klärfälle (ans Clearing)', 'Ø Länge': 'Ø Vorrat (Akten)', 'Max. Länge': 'Max. Vorrat (Akten)', 'Aktuell': 'Akten jetzt' },
 };
+KEY_LABEL.roundtrip = { 'Erzeugt': 'Mitgefahren', 'Fertig': 'Angekommen', 'Durchsatz gesamt': 'Personen am Ziel', 'Ø Durchlaufzeit': 'Ø Reisedauer',
+  'Kosten gesamt': 'Kosten der Prüfstellen', 'Kosten je Fall': 'Prüfkosten je Person' };
 const KEY_COMMON = { 'Kosten gesamt': 'Kosten im Auswertungszeitraum', 'Kosten': 'Kosten (Auswertungszeitraum)' };
 const keyLabel = k => {
   const l = (sc().ownWords ? {} : KEY_LABEL[look()] || {})[k] || KEY_COMMON[k] || k;
@@ -1041,6 +1043,7 @@ function routingEditor(o) {
 function overviewPanel(u) {
   const s = model.settings;
   let h = `<h2>Szenario: ${esc(sc().label)}</h2>`;
+  if (!sc().custom && sc().desc) h += `<p class="small" style="white-space:pre-wrap">${esc(sc().desc)}</p>`;
   if (sc().custom) h += `${sc().desc ? `<p class="small" style="white-space:pre-wrap">${esc(sc().desc)}</p>` : ''}
     <div class="row"><button id="btnScEdit">⚙ Szenario bearbeiten</button><span class="muted small">Begriffe, Symbole, Farben, Kosten, Beispiel</span></div>`;
   else if (look() === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
@@ -1585,6 +1588,9 @@ function variantResultBlock() {
   h += `<p class="verdict good">🏆 Kürzeste Durchlaufzeit: „${esc(best.name)}“ (Ø ${fmtDur(dl(best).mean)})${cheap ? `<br>💶 Geringste Kosten je Fall: „${esc(cheap.name)}“ (${fmtMoney(cost(cheap))})` : ''}</p>`;
   const ax = durAxis(Math.max(...rows.map(x => dl(x).hi)));
   h += hbarChart(rows.map(x => ({ name: x.name, mean: dl(x).mean / ax.d, lo: dl(x).lo / ax.d, hi: dl(x).hi / ax.d })), 'var(--s1)', ax.f);
+  // Produkte (z. B. Geld, Bescheide) je Variante, wenn das Modell welche hat
+  const pc = (x, id) => (((x.t.products || {})[id] || {}).count || {}).mean || 0;
+  const prods = products().filter(p => rows.some(x => pc(x, p.id) > 0));
   h += `<table><tr><th>Variante</th><th class="n">Ø Durchlaufzeit</th>${hasCost ? '<th class="n">Kosten je Fall</th>' : ''}<th class="n">Erledigt</th></tr>`;
   for (const x of rows) {
     const d = x.d, rel = d ? d.mean / (dl(rows[0]).mean || 1) * 100 : 0;
@@ -1593,7 +1599,12 @@ function variantResultBlock() {
       <td class="n">${fmtDur(dl(x).mean)}${d ? `<br><span class="small ${!d.significant ? 'muted' : d.mean < 0 ? 'good' : 'crit'}">${d.mean < 0 ? '▼' : '▲'} ${fmt(Math.abs(rel), 1)} %${d.significant ? '' : ' (n. s.)'}</span>` : '<br><span class="small muted">Basis</span>'}</td>
       ${hasCost ? `<td class="n">${fmtMoney(cost(x))}</td>` : ''}<td class="n">${fmt(x.t.overall['Durchsatz gesamt'].mean, 0)}</td></tr>`;
   }
-  h += '</table><p class="muted small">Δ gegenüber dem aktuellen Stand, gepaart gerechnet (gleiche Zufallszahlen). n. s. = nicht signifikant.</p>';
+  h += '</table>';
+  if (prods.length) h += `<h3>Produkte je Variante (Ø Anzahl)</h3><table class="vprods"><tr><th>Variante</th>${prods.map(p =>
+    `<th class="n" title="${esc(p.name)}">${esc(p.icon || '')}<br>${esc(p.name)}</th>`).join('')}</tr>${rows.map(x => `<tr><td>${esc(x.name)}</td>${prods.map(p => {
+      const v = pc(x, p.id), b = pc(rows[0], p.id), d = x === rows[0] || !b ? '' : `<br><span class="small muted">${v >= b ? '+' : '−'}${fmt(Math.abs(v - b) / b * 100, 0)} %</span>`;
+      return `<td class="n">${fmt(v, 0)}${d}</td>`; }).join('')}</tr>`).join('')}</table>`;
+  h += '<p class="muted small">Δ gegenüber dem aktuellen Stand, gepaart gerechnet (gleiche Zufallszahlen). n. s. = nicht signifikant.</p>';
   if (r.bad.length) h += `<p class="err small">⚠ Nicht gerechnet (Modell unvollständig): ${r.bad.map(esc).join(', ')}</p>`;
   return h;
 }
@@ -2162,7 +2173,7 @@ function bindBaukasten(side) {
 
 // ---------- Darstellung, Hintergrund (Karte/Lageplan), Strecken und Produkte ----------
 const ITEM_PICKS = ['📄', '✉️', '📦', '💾', '🧑', '🚗', '🔩', '🧾'];
-const DETOUR = { fuss: 1.25, rad: 1.25, auto: 1.3, lkw: 1.3, stapler: 1.1 };
+const DETOUR = { fuss: 1.25, rad: 1.25, auto: 1.3, lkw: 1.3, bus: 1.3, stapler: 1.1 };
 const bg = () => (model && model.settings.bg) || {};
 const bgType = () => bg().type || '';
 // Meter je Bildpunkt der Zeichenfläche (0 = kein Maßstab)

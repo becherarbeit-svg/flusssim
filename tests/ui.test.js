@@ -23,6 +23,8 @@ async function newPage(browser, opts = {}) {
   await page.waitForTimeout(300);
   return page;
 }
+// neutrale Kartenkachel für Tests (keine echten OpenStreetMap-Abrufe)
+const TILE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN48uTJfwAI0gN4Aq0X5gAAAABJRU5ErkJggg==', 'base64');
 const pillOf = id => `g.node[data-id="${id}"] g.pill`;
 const nodeSel = id => `g.node[data-id="${id}"] .body`;
 const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
@@ -738,6 +740,38 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(p.errors.length === 0, 'keine Fehler in der Konsole (Strecken)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
+  console.log('Szenario Betrugs-Roundtrip');
+  p = await newPage(browser);
+  await p.route('https://tile.openstreetmap.org/**', r => r.fulfill({ contentType: 'image/png', body: TILE }));
+  await p.selectOption('#scenario', 'roundtrip'); await p.waitForTimeout(300);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 31, 'Roundtrip: 31 Objekte (3 Städte mit Anlaufstellen)');
+  check(await p.$$eval('#bg image', i => i.length) > 0 && await p.isVisible('#osmAttr'), 'Roundtrip liegt auf der Karte');
+  const lt = await p.textContent('#links');
+  check(['🚌 1.300 km', '🚌 585 km', '🚌 560 km', '🚌 1.950 km'].every(x => lt.includes(x)), 'Busstrecken Rumänien → München → Berlin → Düsseldorf → Rumänien');
+  check(lt.includes('＋ 💶') && lt.includes('＋ 📝') && lt.includes('＋ 📦'), 'Anlaufstellen geben Geld, Rezepte und Ware aus');
+  await p.mouse.click(700, 760); await p.waitForTimeout(100);
+  check((await p.textContent('#side')).includes('Leitfrage'), 'Übersicht erklärt das Szenario');
+  await p.screenshot({ path: SHOTS + '/40-roundtrip.png' });
+  await p.click('#btnFast'); await p.waitForTimeout(1500);
+  await p.mouse.click(700, 760); await p.waitForTimeout(150);
+  const sideR = await p.textContent('#side');
+  check(sideR.includes('💶 Geld') && sideR.includes('📜 Verfahren'), 'Auswertung zeigt Geld und Verfahren');
+  check(await p.$eval('g.node[data-id="kasse"]', g => g.textContent.includes('💶')), 'Kasse der Bande zählt Geld');
+  await p.screenshot({ path: SHOTS + '/41-roundtrip-ergebnis.png' });
+  await p.click('#btnVariants'); await p.waitForTimeout(100);
+  check((await p.textContent('#side')).includes('Bot-Datenabgleich'), 'Variante „Bot-Datenabgleich“ liegt bereit');
+  await p.click('#btnVarCmp'); await p.waitForSelector('#side table.vprods', { timeout: 60000 }); await p.waitForTimeout(200);
+  const rtab = await p.$$eval('#side table.vprods tr', rs => rs.map(r => [...r.children].map(c => c.textContent.trim())));
+  const col = rtab[0].findIndex(c => c.startsWith('💶')), colV = rtab[0].findIndex(c => c.startsWith('📜'));
+  const num = v => +String(v).split(/[+−]/)[0].replace(/\./g, '').replace(',', '.');
+  check(col > 0 && colV > 0, 'Variantenvergleich zeigt Geld und Verfahren je Variante');
+  check(num(rtab[2][col]) < num(rtab[1][col]) && num(rtab[2][colV]) > num(rtab[1][colV]), 'Mit Bot-Datenabgleich: weniger Geld für die Bande, mehr Verfahren');
+  await p.screenshot({ path: SHOTS + '/42-roundtrip-varianten.png' });
+  await p.evaluate(() => { sel = { kind: 'node', id: 'm_fk' }; render(); renderSide(); });
+  await p.screenshot({ path: SHOTS + '/43-roundtrip-familienkasse.png' });
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Roundtrip)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
   console.log('iPhone');
   p = await newPage(browser, { ...devices['iPhone 14'] });
   await p.screenshot({ path: SHOTS + '/8-iphone-start.png' });
@@ -771,6 +805,10 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.tap('#btnFast'); await p.waitForTimeout(400);
   check(await p.$$eval('#nodes circle.body', c => c.length) >= 8, 'Symbol-Stil auf dem iPhone');
   await p.screenshot({ path: SHOTS + '/10f-iphone-symbole.png' });
+  await p.route('https://tile.openstreetmap.org/**', r => r.fulfill({ contentType: 'image/png', body: TILE }));
+  await p.evaluate(() => switchScenario('roundtrip')); await p.waitForTimeout(300);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 31 && await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Roundtrip auf dem iPhone');
+  await p.screenshot({ path: SHOTS + '/10g-iphone-roundtrip.png' });
   check(p.errors.length === 0, 'keine Fehler in der Konsole (iPhone)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
@@ -786,6 +824,10 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.evaluate(() => { switchScenario('behoerde'); model.settings.nodeStyle = 'symbol'; changed(); fitView(); });
   await p.click('#btnPlay'); await p.waitForTimeout(2500); await p.click('#btnPlay'); await p.waitForTimeout(200);
   await p.screenshot({ path: SHOTS + '/14-dunkel-symbole.png' });
+  await p.route('https://tile.openstreetmap.org/**', r => r.fulfill({ contentType: 'image/png', body: TILE }));
+  await p.evaluate(() => switchScenario('roundtrip')); await p.waitForTimeout(300);
+  await p.click('#btnPlay'); await p.waitForTimeout(3000); await p.click('#btnPlay'); await p.waitForTimeout(200);
+  await p.screenshot({ path: SHOTS + '/15-dunkel-roundtrip.png' });
   check(p.errors.length === 0, 'keine Fehler im Dunkelmodus');
   await p.context().close();
 

@@ -18,6 +18,102 @@
   };
   const OFFICE = { on: true, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 
+
+  // --- Betrugs-Roundtrip: Bus Rumänien → München → Berlin → Düsseldorf → Rumänien (auf der Karte, Zoomstufe 7) ---
+  const GEO = { z: 7, lat: 50, lon: 13 };
+  const gx = lon => (lon + 180) / 360 * 256 * Math.pow(2, GEO.z);
+  const gy = lat => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 256 * Math.pow(2, GEO.z); };
+  // Position eines Objekts (Symbol-Stil: Mitte des Kreises liegt auf dem Ort, verschoben um dx/dy Punkte)
+  const at = (lat, lon, dx = 0, dy = 0) => ({ x: Math.round(gx(lon) - gx(GEO.lon) - 80 + dx), y: Math.round(gy(lat) - gy(GEO.lat) - 28 + dy) });
+  const CITIES = { m: ['München', 48.137, 11.575], b: ['Berlin', 52.52, 13.405], d: ['Düsseldorf', 51.227, 6.773] };
+  // Lage der Anlaufstellen um die Stadt (Spalte, Zeile; dy rückt die ganze Gruppe nach unten, weg von der Rückfahrt-Strecke): Ankunft zur ankommenden, Abfahrt zur abfahrenden Busstrecke,
+  // Ermittlung zur Mitte (Verfahren), Einlösen & Verkaufen zur nächsten Geld-Etappe
+  const GRID = {
+    m: { dy: 0.6, an: [1, 0], ab: [0, -1], vk: [1, -1], er: [-1, -1], fk: [0, 0], ar: [-1, 0], aa: [-1, 1], bs: [0, 1], ge: [1, 1] },
+    b: { an: [0, 1], ab: [-1, 0], vk: [-1, -1], er: [-1, 1], fk: [0, 0], ar: [1, 1], aa: [1, -1], bs: [1, 0], ge: [0, -1] },
+    d: { an: [1, -1], ab: [1, 1], vk: [0, 1], er: [1, 0], fk: [0, 0], ar: [-1, 0], aa: [-1, -1], bs: [0, -1], ge: [-1, 1] },
+  };
+  const RO = [45.79, 24.15];   // Abfahrtsort in Rumänien (Beispiel)
+  const bus = km => ({ mode: 'bus', meters: km * 1000, load: 60, vary: 10 });
+  const T = (a, b, c) => ({ type: 'dreieck', a, b, c });
+  const H = 60, D = 1440;
+  // Anteil der Personen, die an einer Anlaufstelle auffallen (in %)
+  const DETECT = { aa: 8, fk: 10, bs: 5, ar: 4, ge: 10 };
+
+  function roundtripCity(k, detect) {
+    const [city, lat, lon] = CITIES[k], G = GRID[k], P = r => at(lat, lon, G[r][0] * 170, (G[r][1] + (G.dy || 0)) * 115);
+    const id = s => k + '_' + s;
+    const objects = [
+      { id: id('an'), type: 'queue', name: 'Ankunft ' + city, ...P('an'), capacity: 0, routing: 'prozent', icon: '🚏' },
+      { id: id('bs'), type: 'activity', name: 'Baustelle', ...P('bs'), servers: 200, dist: T(5 * D, 9 * D, 14 * D), routing: 'prozent', worker: 'extern', icon: '🏗️',
+        note: 'Schwarzarbeit, kurz angemeldet', desc: 'Arbeit ohne Anmeldung; ein Teil wird kurz angestellt und danach entlassen (On-off-Anstellung). Prüfung: Zoll (Finanzkontrolle Schwarzarbeit).' },
+      { id: id('aa'), type: 'activity', name: 'Arbeitsagentur', ...P('aa'), servers: 1, dist: T(0.5 * H, H, 2 * H), routing: 'prozent', worker: 'mensch', icon: '🏢',
+        note: 'Arbeitslosmeldung', desc: 'Arbeitslosmeldung nach der kurzen Anstellung. Ein Datenabgleich (Sozialversicherungs-Meldungen, Häufung gleicher Arbeitgeber) kann Muster erkennen.' },
+      { id: id('fk'), type: 'activity', name: 'Familienkasse', ...P('fk'), servers: 2, dist: T(0.75 * H, 1.5 * H, 3 * H), routing: 'prozent', worker: 'mensch', icon: '👪',
+        note: 'Kindergeld-Antrag', desc: 'Kindergeld-Antrag mit gefälschter Geburtsurkunde. Ein Datenabgleich (Melderegister, Doppelanträge, gleiche Konten) kann Auffälligkeiten finden.' },
+      { id: id('ar'), type: 'activity', name: 'Arztpraxis', ...P('ar'), servers: 100, dist: T(H, 2 * H, 4 * H), routing: 'prozent', worker: 'extern', icon: '🩺',
+        note: 'Rezepte erschleichen', desc: 'Verschreibungen für Medikamente und Reha-Hilfsmittel werden erschlichen. Prüfung: Krankenkasse (Abrechnungsmuster).' },
+      { id: id('ge'), type: 'activity', name: 'Geschäfte', ...P('ge'), servers: 200, dist: T(D, 3 * D, 5 * D), routing: 'prozent', worker: 'extern', icon: '🛒',
+        note: 'Diebstahl', desc: 'Ladendiebstahl; die Ware wird später weiterverkauft. Prüfung: Polizei.' },
+      { id: id('vk'), type: 'activity', name: 'Einlösen & Verkaufen', ...P('vk'), servers: 999, dist: { type: 'fest', a: 2 * H }, routing: 'erste', worker: 'extern', icon: '💰',
+        product: 'geld', note: 'Rezepte, Ware → Geld', desc: 'Rezepte werden in Apotheke und Sanitätshaus eingelöst, die Ware wird weiterverkauft. Das Geld fährt im Bus mit bis nach Rumänien.' },
+      { id: id('er'), type: 'activity', name: 'Ermittlung ' + city, ...P('er'), servers: 2, dist: T(2 * H, 4 * H, 8 * H), routing: 'erste', worker: 'mensch', icon: '🚓',
+        product: 'verfahren', desc: 'Polizei, Zoll oder Leistungsträger nehmen aufgefallene Personen in ein Verfahren.' },
+      { id: id('ab'), type: 'queue', name: 'Abfahrt ' + city, ...P('ab'), capacity: 0, routing: 'erste', icon: '🚌' },
+    ];
+    const L2 = (f, t, w) => L(id(f), id(t), w);
+    const out = (f, w = 0) => [L2(f, 'ab', 100 - (detect[f] || 0) - w), L2(f, 'er', detect[f] || 0)];
+    const money = (f, n, product = 'geld') => ({ from: id(f), to: id('vk'), copy: true, product, qty: n });
+    const links = [
+      L2('an', 'bs', 35), L2('an', 'fk', 20), L2('an', 'ar', 25), L2('an', 'ge', 20),
+      L2('bs', 'aa', 50), ...out('bs', 50), ...out('aa'), ...out('fk'), ...out('ar'), ...out('ge'),
+      money('bs', 3), money('aa', 3), money('fk', 6), money('ar', 2, 'rezept'), money('ge', 2, 'ware'),
+      L(id('er'), 'verf'),
+    ];
+    return { objects, links };
+  }
+
+  function roundtrip(variant) {
+    const detect = variant ? { ...DETECT, aa: 30, fk: 35, ar: 15 } : DETECT;
+    const cities = ['m', 'b', 'd'].map(k => roundtripCity(k, detect));
+    const objects = [
+      // Abfahrt jeden Montag um 11 Uhr (Profil: nur Montag 10–11 Uhr): Ankunft in München am Dienstagmorgen, kurz vor Öffnung der Ämter
+      { id: 'ro', type: 'source', name: 'Abfahrt Rumänien', ...at(...RO), dist: { type: 'fest', a: H }, batch: 40, routing: 'erste', product: 'person', icon: '🚌',
+        profile: { hours: Array.from({ length: 24 }, (_, h) => (h === 10 ? 100 : 0)), days: [100, 0, 0, 0, 0, 0, 0] }, note: 'montags ein Bus mit 40 Personen' },
+      { id: 'heim', type: 'sink', name: 'Rückkehr Rumänien', ...at(...RO, 0, 110), routing: 'erste', icon: '🏠' },
+      { id: 'kasse', type: 'sink', name: 'Kasse der Bande', ...at(...RO, 150, 55), routing: 'erste', icon: '💶', note: 'Gewinn (💶 je 500 €)' },
+      { id: 'verf', type: 'sink', name: 'Verfahren eingeleitet', ...at(50.35, 10.6), routing: 'erste', icon: '⚖️' },
+      ...cities.flatMap(c => c.objects),
+    ];
+    const links = [
+      { ...L('ro', 'm_an'), transport: bus(1300) }, { ...L('m_ab', 'b_an'), transport: bus(585) },
+      { ...L('b_ab', 'd_an'), transport: bus(560) }, { ...L('d_ab', 'heim'), transport: bus(1950) },
+      // Das Geld reist im Bus mit und wird am Ende in Rumänien abgeliefert
+      { ...L('m_vk', 'b_vk'), transport: bus(585) }, { ...L('b_vk', 'd_vk'), transport: bus(560) }, { ...L('d_vk', 'kasse'), transport: bus(1950) },
+      ...cities.flatMap(c => c.links),
+    ];
+    // Annahmen für den Bot-Fall: Familienkasse und Arbeitsagentur gleichen Daten automatisch ab
+    if (variant) for (const o of objects) if (o.id.endsWith('_aa') || o.id.endsWith('_fk')) { o.worker = 'bot'; o.efficiency = 80; }
+    const m = {
+      settings: { duration: 13 * 7 * D, warmup: 0, unit: 'Minuten', seed: 1, trials: 10, dayLength: 0, calendar: { ...OFFICE },
+        nodeStyle: 'symbol',
+        bg: { type: 'osm', lat: GEO.lat, lon: GEO.lon, zoom: GEO.z, ox: 0, oy: 0, opacity: 0.6 },
+        products: [
+          { id: 'person', name: 'Person', kind: 'person', icon: '🧍' },
+          { id: 'rezept', name: 'Rezept', kind: 'dokument', icon: '📝' },
+          { id: 'ware', name: 'Ware', kind: 'physisch', icon: '📦' },
+          { id: 'geld', name: 'Geld', kind: 'geld', icon: '💶' },
+          { id: 'verfahren', name: 'Verfahren', kind: 'bescheid', icon: '📜' },
+        ] },
+      version: 1, objects, links,
+    };
+    if (!variant) {
+      const snap = withCosts(roundtrip(true), SCENARIOS.roundtrip.costs);
+      m.variants = [{ id: 'v-bot', name: 'Bot-Datenabgleich', saved: '2026-12-17T00:00:00.000Z', snap }];
+    }
+    return m;
+  }
+
   const SCENARIOS = {
     allgemein: {
       label: 'Allgemein',
@@ -93,6 +189,22 @@
         ],
         links: [L('f1', 'f2'), L('f2', 'f3'), L('f3', 'f4'), L('f4', 'f5'), L('f4', 'f6'), L('f5', 'f7'), L('f6', 'f7')],
       }),
+    },
+
+    roundtrip: {
+      label: 'Betrugs-Roundtrip (Analyse)',
+      desc: 'Analyse aus Sicht der Behörden: Eine organisierte Gruppe fährt mit dem Bus von Rumänien nach München, Berlin und Düsseldorf und zurück. ' +
+        'Die Fälle sind die mitreisenden Personen. In jeder Stadt gehen sie zu Anlaufstellen (Baustelle, Arbeitsagentur, Familienkasse, Arztpraxis, Geschäfte). ' +
+        'Jede Anlaufstelle bringt der Gruppe Geld (💶 = ein Bündel von etwa 500 €), Rezepte oder Ware. Ein Teil der Personen fällt bei Prüfungen auf und landet in der Ermittlung.\n' +
+        'Leitfrage: Wie viel Schaden entsteht, und wie viel mehr wird aufgedeckt, wenn Familienkasse und Arbeitsagentur Daten automatisch abgleichen (Bot)? ' +
+        'Dafür liegt die Variante „Bot-Datenabgleich“ bereit. Alle Zahlen sind Annahmen zum Ausprobieren, keine amtlichen Werte.',
+      names: { source: 'Abfahrt', queue: 'Haltestelle', activity: 'Anlaufstelle', sink: 'Ziel' },
+      worker: { mensch: 'Prüfung durch Menschen', bot: 'Bot (Datenabgleich)', extern: 'Aufenthalt / Wartezeit' },
+      item: 'Person', items: 'Personen',
+      costs: { costHour: 65, botMonth: 800, botCase: 0.3 },
+      style: 'symbol',
+      icons: { source: '🚌', queue: '🚏', mensch: '👤', bot: '🤖', extern: '⏳', clearing: '🔎', sink: '🏁', item: '🧍' },
+      example: () => roundtrip(),
     },
   };
 

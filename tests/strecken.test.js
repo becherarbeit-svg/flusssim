@@ -98,3 +98,27 @@ test('Nebenprodukte durchlaufen weitere Schritte, ohne Bestand und Durchsatz zu 
   assert.ok(Math.abs(r.overall['Ø Durchlaufzeit'] - 2) < 1e-9);
   assert.ok(r.overall['Ø Bestand im System'] < 0.3);
 });
+
+test('Bus als Verkehrsmittel', () => {
+  assert.equal(S.tripMinutes({ mode: 'bus', meters: 65000 }), 60);
+  assert.equal(S.MODES.bus.icon, '🚌');
+});
+
+test('Szenario Betrugs-Roundtrip: Rundreise, Geld als Ergebnis, Bot-Variante deckt mehr auf', () => {
+  const SC = require('../scenarios.js');
+  const m = SC.roundtrip.example();
+  assert.deepEqual(S.validate(m), []);
+  // Busstrecken Rumänien → München → Berlin → Düsseldorf → Rumänien
+  const busKm = m.links.filter(l => l.transport && l.transport.mode === 'bus' && !l.from.endsWith('_vk')).map(l => [l.from, l.to, l.transport.meters / 1000]);
+  assert.deepEqual(busKm, [['ro', 'm_an', 1300], ['m_ab', 'b_an', 585], ['b_ab', 'd_an', 560], ['d_ab', 'heim', 1950]]);
+  const bot = m.variants.find(v => v.name === 'Bot-Datenabgleich').snap;
+  assert.deepEqual(S.validate(bot), []);
+  assert.equal(bot.objects.filter(o => o.worker === 'bot').length, 6);
+  const opts = { ...m.settings, seed: 1 };
+  const a = S.trials(m, opts, 5), b = S.trials(bot, opts, 5);
+  assert.equal(a.objects.ro['Erzeugt'].mean, 13 * 40, 'jeden Montag ein Bus mit 40 Personen');
+  assert.ok(a.products.geld.count.mean > 1000, 'Anlaufstellen bringen Geld');
+  assert.ok(a.objects.kasse['Nebenprodukte'].mean === a.products.geld.count.mean, 'alles Geld landet in der Kasse in Rumänien');
+  assert.ok(b.products.geld.count.mean < a.products.geld.count.mean, 'mit Bot weniger Geld für die Bande');
+  assert.ok(b.products.verfahren.count.mean > 1.5 * a.products.verfahren.count.mean, 'mit Bot deutlich mehr Verfahren');
+});

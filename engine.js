@@ -136,7 +136,7 @@
     fuss: { label: 'Fußweg', icon: '🚶', kmh: 4.5 }, rad: { label: 'Fahrrad', icon: '🚲', kmh: 15 },
     auto: { label: 'Auto', icon: '🚗', kmh: 35 }, lkw: { label: 'LKW', icon: '🚚', kmh: 50 },
     stapler: { label: 'Gabelstapler', icon: '🚜', kmh: 8 }, band: { label: 'Förderband', icon: '⛓️', kmh: 1.8 },
-    post: { label: 'Post / Kurier', icon: '📮', kmh: 1 }, daten: { label: 'Datenleitung', icon: '🔌', kmh: 1e6 },
+    bus: { label: 'Bus', icon: '🚌', kmh: 65 }, post: { label: 'Post / Kurier', icon: '📮', kmh: 1 }, daten: { label: 'Datenleitung', icon: '🔌', kmh: 1e6 },
     sonst: { label: 'Sonstiges', icon: '➜', kmh: 10 },
   };
   // Fahrzeit einer Strecke in Minuten (ohne Schwankung)

@@ -1,4 +1,4 @@
-# Flowtomation 1.3 – Prozesssimulation im Browser
+# Flowtomation 1.4 – Prozesssimulation im Browser
 
 Flowtomation simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
 
@@ -33,10 +33,21 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 | Fehler von Bots abbilden | Bot antippen und die Fehlerquote einstellen. Die Klärfälle gehen ins Clearing. |
 | Modell sichern oder teilen | Datei, dann Exportieren oder Importieren (JSON, inklusive Varianten) |
 
-## Darstellung, Strecken und Produkte (neu in 1.3)
+## Szenario „Betrugs-Roundtrip“ (neu in 1.4)
+
+Ein Analyse-Szenario aus Sicht der Behörden. Eine organisierte Gruppe fährt jeden Montag mit einem Bus (40 Personen) von Rumänien nach München, Berlin und Düsseldorf und wieder zurück. Das Modell liegt auf einer OpenStreetMap-Karte, die Busstrecken haben echte Entfernungen.
+
+- **Fälle sind Personen.** In jeder Stadt gehen sie zu Anlaufstellen: Baustelle (Schwarzarbeit, kurze Anstellung), Arbeitsagentur (Arbeitslosmeldung danach), Familienkasse (Kindergeld mit gefälschter Urkunde), Arztpraxis (erschlichene Rezepte für Medikamente und Hilfsmittel) und Geschäfte (Diebstahl).
+- **Ergebnis ist Geld.** Jede Anlaufstelle gibt Geld (💶, je etwa 500 €), Rezepte oder Ware aus. Rezepte und Ware werden in „Einlösen & Verkaufen“ zu Geld. Das Geld fährt im Bus mit und landet in der „Kasse der Bande“ in Rumänien.
+- **Aufdeckung:** An jeder Anlaufstelle fällt ein Teil der Personen auf und geht in die Ermittlung der Stadt. Wer früh auffällt, fährt nicht weiter und richtet in den nächsten Städten keinen Schaden mehr an.
+- **Mensch gegen Bot:** Die Variante „Bot-Datenabgleich“ (unter 🗂 Varianten) besetzt Familienkasse und Arbeitsagentur mit einem Bot, der Daten abgleicht, und nimmt höhere Aufdeckungsquoten an. Der Vergleich zeigt Zeit, Kosten und die Menge an Geld und Verfahren je Variante.
+
+Alle Zahlen sind Annahmen zum Ausprobieren und lassen sich an jedem Objekt ändern. Das Modell bleibt auf der Ebene der Abläufe und beschreibt keine Vorgehensweisen.
+
+## Darstellung, Strecken und Produkte (seit 1.3)
 
 - **Symbole statt Kästchen:** Jedes Objekt wird als großes Symbol mit dem Namen darunter gezeigt. Wird ein Arbeitsplatz mit „⇄“ getauscht, wechselt das Bild vom Menschen zum Roboter. Im eigenen Szenario lässt sich der Stil fest einstellen, und für jeden Baustein und für die Fälle kann ein eigenes Bild hochgeladen werden.
-- **Strecken:** Jede Verbindung kann ein Weg sein (zu Fuß, Fahrrad, Auto, LKW, Gabelstapler, Förderband, Post/Kurier, Datenleitung). Aus Entfernung und Geschwindigkeit ergibt sich die Fahrzeit. Mit begrenzten Fahrzeugen und Rückfahrt wird der Transport selbst zum möglichen Engpass. Kosten je km gehen in die Kosten ein. In der Animation fahren die Fahrzeuge über die Pfeile.
+- **Strecken:** Jede Verbindung kann ein Weg sein (zu Fuß, Fahrrad, Auto, LKW, Bus, Gabelstapler, Förderband, Post/Kurier, Datenleitung). Aus Entfernung und Geschwindigkeit ergibt sich die Fahrzeit. Mit begrenzten Fahrzeugen und Rückfahrt wird der Transport selbst zum möglichen Engpass. Kosten je km gehen in die Kosten ein. In der Animation fahren die Fahrzeuge über die Pfeile.
 - **Karte und Lageplan:** Als Hintergrund dient eine OpenStreetMap-Karte (mit Ortssuche) oder ein eigenes Bild, z. B. ein Hallenplan. Ist bei einer Strecke „Entfernung aus der Karte“ angekreuzt, misst Flowtomation die Entfernung aus der Lage der Objekte (Luftlinie mal Umwegfaktor).
 - **Produkte:** Zwischen- und Endprodukte (physisch, Daten, Dokument, Bescheid, Person, Geld …) mit eigenem Symbol. Ein Eingang startet mit einem Produkt, ein Arbeitsplatz macht ein anderes daraus, und eine „Zusatz-Ausgabe“ erzeugt bei jedem Abschluss weitere Objekte, z. B. einen Datensatz fürs Register. Die Auswertung zählt jedes Produkt mit Durchlaufzeit. Die Fälle zeigen in Stapeln und Animation das Symbol ihres Produkts.
 
@@ -94,7 +105,7 @@ Alle Dateien liegen im Hauptverzeichnis, Bei jedem Push auf `main` kopiert ein W
 - **Dateien:**
   - `engine.js` enthält die Simulations-Engine: ereignisdiskret, mit Kalender, Kosten und Statistik.
   - `baukasten.js` enthält den Szenario-Baukasten: eigene Szenarien prüfen, Prompt-Vorlage und Umwandlung der KI-Antwort in ein Modell.
-  - `scenarios.js` enthält die Szenarien Behörde, Fertigung und Allgemein mit ihren Beispielen.
+  - `scenarios.js` enthält die Szenarien Behörde, Fertigung, Allgemein und Betrugs-Roundtrip mit ihren Beispielen.
   - `importer.js` liest BPMN, XMI und PlantUML ein und erzeugt daraus einen Modellentwurf (läuft in Node und im Browser).
   - `index.html` enthält die Oberfläche. Die App kommt ohne Abhängigkeiten aus und läuft offline als PWA (`sw.js`, `manifest.json`).
 - **Tests:**
