@@ -48,9 +48,9 @@
       { id: id('bs'), type: 'activity', name: 'Baustelle', ...P('bs'), servers: 200, dist: T(5 * D, 9 * D, 14 * D), routing: 'prozent', worker: 'extern', icon: '🏗️',
         note: 'Schwarzarbeit, kurz angemeldet', desc: 'Arbeit ohne Anmeldung; ein Teil wird kurz angestellt und danach entlassen (On-off-Anstellung). Prüfung: Zoll (Finanzkontrolle Schwarzarbeit).' },
       { id: id('aa'), type: 'activity', name: 'Arbeitsagentur', ...P('aa'), servers: 1, dist: T(0.5 * H, H, 2 * H), routing: 'prozent', worker: 'mensch', icon: '🏢',
-        note: 'Arbeitslosmeldung', desc: 'Arbeitslosmeldung nach der kurzen Anstellung. Ein Datenabgleich (Sozialversicherungs-Meldungen, Häufung gleicher Arbeitgeber) kann Muster erkennen.' },
+        note: 'Arbeitslosmeldung', desc: 'Arbeitslosmeldung nach der kurzen Anstellung. Prüfung: Arbeitsagentur.' },
       { id: id('fk'), type: 'activity', name: 'Familienkasse', ...P('fk'), servers: 2, dist: T(0.75 * H, 1.5 * H, 3 * H), routing: 'prozent', worker: 'mensch', icon: '👪',
-        note: 'Kindergeld-Antrag', desc: 'Kindergeld-Antrag mit gefälschter Geburtsurkunde. Ein Datenabgleich (Melderegister, Doppelanträge, gleiche Konten) kann Auffälligkeiten finden.' },
+        note: 'Kindergeld-Antrag', desc: 'Kindergeld-Antrag mit gefälschter Geburtsurkunde. Prüfung: Familienkasse.' },
       { id: id('ar'), type: 'activity', name: 'Arztpraxis', ...P('ar'), servers: 100, dist: T(H, 2 * H, 4 * H), routing: 'prozent', worker: 'extern', icon: '🩺',
         note: 'Rezepte erschleichen', desc: 'Verschreibungen für Medikamente und Reha-Hilfsmittel werden erschlichen. Prüfung: Krankenkasse (Abrechnungsmuster).' },
       { id: id('ge'), type: 'activity', name: 'Geschäfte', ...P('ge'), servers: 200, dist: T(D, 3 * D, 5 * D), routing: 'prozent', worker: 'extern', icon: '🛒',
@@ -73,9 +73,8 @@
     return { objects, links };
   }
 
-  function roundtrip(variant) {
-    const detect = variant ? { ...DETECT, aa: 30, fk: 35, ar: 15 } : DETECT;
-    const cities = ['m', 'b', 'd'].map(k => roundtripCity(k, detect));
+  function roundtrip() {
+    const cities = ['m', 'b', 'd'].map(k => roundtripCity(k, DETECT));
     const objects = [
       // Abfahrt jeden Montag um 11 Uhr (Profil: nur Montag 10–11 Uhr): Ankunft in München am Dienstagmorgen, kurz vor Öffnung der Ämter
       { id: 'ro', type: 'source', name: 'Abfahrt Rumänien', ...at(...RO), dist: { type: 'fest', a: H }, batch: 40, routing: 'erste', product: 'person', icon: '🚌',
@@ -92,8 +91,6 @@
       { ...L('m_vk', 'b_vk'), transport: bus(585) }, { ...L('b_vk', 'd_vk'), transport: bus(560) }, { ...L('d_vk', 'kasse'), transport: bus(1950) },
       ...cities.flatMap(c => c.links),
     ];
-    // Annahmen für den Bot-Fall: Familienkasse und Arbeitsagentur gleichen Daten automatisch ab
-    if (variant) for (const o of objects) if (o.id.endsWith('_aa') || o.id.endsWith('_fk')) { o.worker = 'bot'; o.efficiency = 80; }
     const m = {
       settings: { duration: 13 * 7 * D, warmup: 0, unit: 'Minuten', seed: 1, trials: 10, dayLength: 0, calendar: { ...OFFICE },
         nodeStyle: 'symbol',
@@ -107,10 +104,6 @@
         ] },
       version: 1, objects, links,
     };
-    if (!variant) {
-      const snap = withCosts(roundtrip(true), SCENARIOS.roundtrip.costs);
-      m.variants = [{ id: 'v-bot', name: 'Bot-Datenabgleich', saved: '2026-12-17T00:00:00.000Z', snap }];
-    }
     return m;
   }
 
@@ -196,8 +189,7 @@
       desc: 'Analyse aus Sicht der Behörden: Eine organisierte Gruppe fährt mit dem Bus von Rumänien nach München, Berlin und Düsseldorf und zurück. ' +
         'Die Fälle sind die mitreisenden Personen. In jeder Stadt gehen sie zu Anlaufstellen (Baustelle, Arbeitsagentur, Familienkasse, Arztpraxis, Geschäfte). ' +
         'Jede Anlaufstelle bringt der Gruppe Geld (💶 = ein Bündel von etwa 500 €), Rezepte oder Ware. Ein Teil der Personen fällt bei Prüfungen auf und landet in der Ermittlung.\n' +
-        'Leitfrage: Wie viel Schaden entsteht, und wie viel mehr wird aufgedeckt, wenn Familienkasse und Arbeitsagentur Daten automatisch abgleichen (Bot)? ' +
-        'Dafür liegt die Variante „Bot-Datenabgleich“ bereit. Alle Zahlen sind Annahmen zum Ausprobieren, keine amtlichen Werte.',
+        'Alle Zahlen sind Annahmen zum Ausprobieren, keine amtlichen Werte.',
       names: { source: 'Abfahrt', queue: 'Haltestelle', activity: 'Anlaufstelle', sink: 'Ziel' },
       worker: { mensch: 'Prüfung durch Menschen', bot: 'Bot (Datenabgleich)', extern: 'Aufenthalt / Wartezeit' },
       item: 'Person', items: 'Personen',

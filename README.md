@@ -40,7 +40,6 @@ Ein Analyse-Szenario aus Sicht der Behörden. Eine organisierte Gruppe fährt je
 - **Fälle sind Personen.** In jeder Stadt gehen sie zu Anlaufstellen: Baustelle (Schwarzarbeit, kurze Anstellung), Arbeitsagentur (Arbeitslosmeldung danach), Familienkasse (Kindergeld mit gefälschter Urkunde), Arztpraxis (erschlichene Rezepte für Medikamente und Hilfsmittel) und Geschäfte (Diebstahl).
 - **Ergebnis ist Geld.** Jede Anlaufstelle gibt Geld (💶, je etwa 500 €), Rezepte oder Ware aus. Rezepte und Ware werden in „Einlösen & Verkaufen“ zu Geld. Das Geld fährt im Bus mit und landet in der „Kasse der Bande“ in Rumänien.
 - **Aufdeckung:** An jeder Anlaufstelle fällt ein Teil der Personen auf und geht in die Ermittlung der Stadt. Wer früh auffällt, fährt nicht weiter und richtet in den nächsten Städten keinen Schaden mehr an.
-- **Mensch gegen Bot:** Die Variante „Bot-Datenabgleich“ (unter 🗂 Varianten) besetzt Familienkasse und Arbeitsagentur mit einem Bot, der Daten abgleicht, und nimmt höhere Aufdeckungsquoten an. Der Vergleich zeigt Zeit, Kosten und die Menge an Geld und Verfahren je Variante.
 
 Alle Zahlen sind Annahmen zum Ausprobieren und lassen sich an jedem Objekt ändern. Das Modell bleibt auf der Ebene der Abläufe und beschreibt keine Vorgehensweisen.
 
