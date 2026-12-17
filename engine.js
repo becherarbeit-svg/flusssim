@@ -130,6 +130,36 @@
     return h * (+o.costHour || 0) + done * (+o.costCase || 0);
   }
 
+  // --- Strecken (Transport zwischen zwei Schritten) ---
+  // transport: { mode, meters, kmh, vehicles (0 = unbegrenzt), back (Rückfahrt leer), vary (%), load (min Laden), costKm }
+  const MODES = {
+    fuss: { label: 'Fußweg', icon: '🚶', kmh: 4.5 }, rad: { label: 'Fahrrad', icon: '🚲', kmh: 15 },
+    auto: { label: 'Auto', icon: '🚗', kmh: 35 }, lkw: { label: 'LKW', icon: '🚚', kmh: 50 },
+    stapler: { label: 'Gabelstapler', icon: '🚜', kmh: 8 }, band: { label: 'Förderband', icon: '⛓️', kmh: 1.8 },
+    post: { label: 'Post / Kurier', icon: '📮', kmh: 1 }, daten: { label: 'Datenleitung', icon: '🔌', kmh: 1e6 },
+    sonst: { label: 'Sonstiges', icon: '➜', kmh: 10 },
+  };
+  // Fahrzeit einer Strecke in Minuten (ohne Schwankung)
+  function tripMinutes(tr) {
+    if (!tr) return 0;
+    const m = MODES[tr.mode] || MODES.sonst, kmh = +tr.kmh > 0 ? +tr.kmh : m.kmh;
+    return Math.max(0, (+tr.meters || 0) / 1000 / kmh * 60 + (+tr.load || 0));
+  }
+  // Strecken werden zu eigenen (unsichtbaren) Transport-Objekten zwischen den beiden Schritten
+  function expandTransports(model) {
+    const ids = new Set(model.objects.map(o => o.id));
+    const objects = [...model.objects], links = [];
+    for (const l of model.links) {
+      if (l.error || !l.transport || !(tripMinutes(l.transport) > 0) || !ids.has(l.from) || !ids.has(l.to)) { links.push(l); continue; }
+      const id = `${l.from}~${l.to}`;
+      if (ids.has(id)) { links.push(l); continue; }
+      ids.add(id);
+      objects.push({ id, type: 'transport', name: l.transport.name || (MODES[l.transport.mode] || MODES.sonst).label, transport: l.transport, routing: 'erste', link: l });
+      links.push({ ...l, to: id, transport: undefined }, { from: id, to: l.to, weight: 100 });
+    }
+    return { objects, links };
+  }
+
   // --- Ereignisliste (binärer Heap) ---
   class Heap {
     constructor() { this.a = []; }
@@ -169,7 +199,9 @@
       this.itemSeq = 0; this.collecting = this.warmup <= 0;
       this.wip = 0; this.wipArea = 0; this.wipLast = 0; this.statStart = 0;
 
-      this.nodes = {}; this.out = {}; this.inn = {};
+      model = expandTransports(model);
+      this.minPerUnit = 60 * hoursPerUnit(this.unit);
+      this.nodes = {}; this.out = {}; this.inn = {}; this.copies = {};
       for (const o of model.objects) {
         this.nodes[o.id] = this.makeNode(o);
         this.out[o.id] = []; this.inn[o.id] = [];
@@ -178,9 +210,12 @@
       for (const l of model.links) {
         if (!this.nodes[l.from] || !this.nodes[l.to]) continue;
         if (l.error) this.errOut[l.from] = l.to;   // Fehlerausgang eines Bots → Clearing
+        else if (l.copy) (this.copies[l.from] = this.copies[l.from] || []).push({ to: l.to, product: l.product || null, qty: Math.max(1, Math.round(+l.qty || 1)) });
         else this.out[l.from].push({ to: l.to, w: Math.max(0, +l.weight || 0) });
         this.inn[l.to].push(l.from);
       }
+      // Zusatz-Ausgaben (Nebenprodukte) zählen nicht als Vorgänger für das Nachfassen
+      for (const [from, cs] of Object.entries(this.copies)) for (const c of cs) this.inn[c.to] = this.inn[c.to].filter(x => x !== from);
       this.clearingNodes = Object.values(this.nodes).filter(n => n.type === 'activity' && n.clearing);
       for (const n of Object.values(this.nodes)) n.reset(0);
       for (const n of Object.values(this.nodes)) if (n.type === 'source') n.scheduleNext();
@@ -274,6 +309,17 @@
       return false;
     }
 
+    // Zusatz-Ausgaben: bei jedem Abschluss entstehen neue Objekte (z. B. Datensatz, Kopie, Zwischenprodukt)
+    emitCopies(node, item) {
+      for (const c of this.copies[node.id] || []) for (let k = 0; k < c.qty; k++) {
+        const copy = { id: ++this.itemSeq, born: this.t, pick: null, copy: true, product: c.product || item.product || null };
+        node.emitted = (node.emitted || 0) + 1;
+        const target = this.nodes[c.to];
+        if (target.canAccept()) { if (this.onMove) this.onMove(node.id, c.to, copy); target.accept(copy); }
+        else node.copyLost = (node.copyLost || 0) + 1;
+      }
+    }
+
     notifyUpstream(node) {
       for (const p of this.inn[node.id]) this.nodes[p].retry();
       // Clearing gibt Fälle an Nachfolger anderer Schritte zurück – auch dort nachfassen
@@ -317,7 +363,7 @@
         arrive() {
           const n = Math.max(1, Math.round(+o.batch || 1));
           for (let k = 0; k < n; k++) {
-            const item = { id: ++sim.itemSeq, born: sim.t, pick: null };
+            const item = { id: ++sim.itemSeq, born: sim.t, pick: null, product: o.product || null };
             this.created++;
             sim.tickWip(); sim.wip++;
             if (!sim.route(this, item)) { this.lost++; sim.tickWip(); sim.wip--; }
@@ -368,7 +414,7 @@
           this.busyArea += this.working * dt; this.blockArea += this.blocked.length * dt;
           this.availArea += this.servers * dt; this.last = sim.t;
         },
-        reset(t) { this.busyArea = 0; this.blockArea = 0; this.availArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; this.errors = 0; },
+        reset(t) { this.busyArea = 0; this.blockArea = 0; this.availArea = 0; this.last = t; this.done = 0; this.started = 0; this.procSum = 0; this.errors = 0; this.emitted = 0; this.copyLost = 0; },
         canAccept() { return this.working + this.blocked.length < this.servers && this.onDuty(); },
         accept(item) {
           this.tick(); this.working++; this.started++;
@@ -378,6 +424,8 @@
         },
         finish(item) {
           this.tick(); this.working--; this.done++; this.procSum += item.procD;
+          if (o.product) item.product = o.product;   // Ergebnis dieses Schritts
+          if (sim.copies[this.id]) sim.emitCopies(this, item);
           // Fehlerquote des Bots: Fall muss manuell geklärt werden
           if (this.worker === 'bot' && sim.errOut[this.id]) {
             const u = this.rndErr();
@@ -393,12 +441,50 @@
         },
       });
 
+      if (o.type === 'transport') {
+        const tr = o.transport, minutes = tripMinutes(tr), vary = Math.min(90, Math.max(0, +tr.vary || 0)) / 100;
+        const unitT = minutes / sim.minPerUnit;
+        const veh = Math.round(+tr.vehicles || 0);
+        return Object.assign(base, {
+          transport: tr, link: o.link, servers: veh > 0 ? veh : Infinity, moving: [], blocked: [], busy: 0,
+          tripTime() { return vary ? sample({ type: 'dreieck', a: unitT * (1 - vary), b: unitT, c: unitT * (1 + vary) }, this.rnd) : unitT; },
+          tick() { this.busyArea += this.busy * (sim.t - this.last); this.last = sim.t; },
+          reset(t) { this.busyArea = 0; this.last = t; this.trips = 0; this.tripSum = 0; },
+          canAccept() { return this.busy < this.servers; },
+          accept(item) {
+            this.tick(); this.busy++;
+            const d = this.tripTime(); item.trStart = sim.t; item.trD = d; this.moving.push(item);
+            sim.at(sim.t + d, () => this.arrive(item));
+          },
+          arrive(item) {
+            this.moving.splice(this.moving.indexOf(item), 1);
+            this.trips++; this.tripSum += item.trD;
+            if (sim.route(this, item)) this.release(item); else this.blocked.push(item);
+          },
+          // Fahrzeug wird frei (mit Rückfahrt erst nach der Leerfahrt)
+          release(item) {
+            const free = () => { this.tick(); this.busy--; sim.notifyUpstream(this); };
+            if (tr.back && this.servers < Infinity) sim.at(sim.t + item.trD, free); else free();
+          },
+          retry() {
+            while (this.blocked.length && sim.route(this, this.blocked[0])) this.release(this.blocked.shift());
+          },
+        });
+      }
+
       if (o.type === 'sink') return Object.assign(base, {
-        reset() { this.count = 0; this.sum = 0; this.min = Infinity; this.max = 0; this.cleared = 0; },
+        reset() { this.count = 0; this.sum = 0; this.min = Infinity; this.max = 0; this.cleared = 0; this.copies = 0; this.byProduct = {}; },
         canAccept() { return true; },
         accept(item) {
+          const pk = item.product || '';
+          if (item.copy) {   // Nebenprodukt: zählt beim Produkt, nicht beim Durchsatz der Fälle
+            if (sim.collecting && item.born >= sim.statStart) { this.copies++; const b = this.byProduct[pk] = this.byProduct[pk] || { count: 0, sum: 0 }; b.count++; }
+            return;
+          }
           sim.tickWip(); sim.wip--;
           if (!sim.collecting || item.born < sim.statStart) { if (sim.collecting) this.count++; return; }
+          const bp = this.byProduct[pk] = this.byProduct[pk] || { count: 0, sum: 0 };
+          bp.count++; bp.sum += sim.t - item.born;
           const st = sim.t - item.born;
           if (item.hadError) this.cleared++;
           this.count++; this.sum += st; this.min = Math.min(this.min, st); this.max = Math.max(this.max, st);
@@ -413,7 +499,7 @@
       for (const n of Object.values(this.nodes)) n.tick();
       this.tickWip();
       const T = Math.max(1e-9, this.t - this.statStart);
-      const res = { time: this.t, period: T, objects: {}, overall: {} };
+      const res = { time: this.t, period: T, objects: {}, overall: {}, products: {} };
       let out = 0, sum = 0, cnt = 0, clr = 0, cost = 0;
       for (const n of Object.values(this.nodes)) {
         const r = { name: n.name, type: n.type };
@@ -432,7 +518,22 @@
           r['Kosten'] = activityCost({ ...n.o, worker: n.worker }, n.availArea, n.done, this.unit);
           cost += r['Kosten'];
         }
+        if (n.type === 'transport') {
+          const km = (+n.transport.meters || 0) / 1000;
+          r['Fahrten'] = n.trips; r['Ø Fahrzeit'] = n.trips ? n.tripSum / n.trips : 0;
+          if (n.servers < Infinity) r['Auslastung Fahrzeuge %'] = 100 * n.busyArea / (n.servers * T);
+          r['Kilometer'] = n.trips * km * (n.transport.back ? 2 : 1);
+          r['Kosten'] = r['Kilometer'] * (+n.transport.costKm || 0);
+          r.from = n.link.from; r.to = n.link.to;
+          cost += r['Kosten'];
+        }
+        if (n.type === 'activity' && n.emitted) r['Zusatz-Ausgaben'] = n.emitted;
         if (n.type === 'sink') {
+          if (n.copies) r['Nebenprodukte'] = n.copies;
+          for (const [pk, b] of Object.entries(n.byProduct)) {
+            const P = res.products[pk] = res.products[pk] || { count: 0, sum: 0, timed: 0 };
+            P.count += b.count; P.sum += b.sum; if (b.sum) P.timed += b.count;
+          }
           r['Fertig'] = n.count; r['Ø Durchlaufzeit'] = n.sum && n.count ? n.sum / n.count : 0;
           r['Min. Durchlaufzeit'] = isFinite(n.min) ? n.min : 0; r['Max. Durchlaufzeit'] = n.max;
           out += n.count; sum += n.sum; cnt += isFinite(n.min) ? n.count : 0; clr += n.cleared;
@@ -447,6 +548,7 @@
       res.overall['Anteil mit Clearing %'] = cnt ? 100 * clr / cnt : 0;
       res.overall['Kosten gesamt'] = cost;
       res.overall['Kosten je Fall'] = out ? cost / out : 0;
+      for (const P of Object.values(res.products)) { P['Ø Durchlaufzeit'] = P.timed ? P.sum / P.timed : null; delete P.sum; delete P.timed; }
       let best = null;
       for (const id in res.objects) {
         const r = res.objects[id];
@@ -466,7 +568,7 @@
     for (const o of model.objects) { outs[o.id] = 0; ins[o.id] = 0; }
     const errOut = {};
     for (const l of model.links) {
-      if (l.error) errOut[l.from] = l.to; else if (l.from in outs) outs[l.from]++;
+      if (l.error) errOut[l.from] = l.to; else if (!l.copy && l.from in outs) outs[l.from]++;
       if (l.to in ins) ins[l.to]++;
     }
     if (!model.objects.some(o => o.type === 'source')) errs.push('Es gibt keinen Eingang.');
@@ -501,6 +603,11 @@
       const o = runs[0].objects[id]; out.objects[id] = { name: o.name, type: o.type };
       for (const k of Object.keys(o)) if (typeof o[k] === 'number') out.objects[id][k] = agg(runs.map(r => r.objects[id][k]));
     }
+    out.products = {};
+    for (const k of new Set(runs.flatMap(r => Object.keys(r.products || {})))) {
+      const ts = runs.map(r => (r.products[k] || {})['Ø Durchlaufzeit']).filter(v => v != null);
+      out.products[k] = { count: agg(runs.map(r => (r.products[k] || {}).count || 0)), 'Ø Durchlaufzeit': ts.length ? agg(ts) : null };
+    }
     return out;
   }
 
@@ -514,7 +621,7 @@
   }
 
   global.SimEngine = { Simulation, sample, mulberry32, DISTS, describeDist, validate, trials, pairedDiff, timeFactor,
-    activityCost, hoursPerUnit, MONTH_HOURS,
+    activityCost, hoursPerUnit, MONTH_HOURS, MODES, tripMinutes, expandTransports,
     Calendar, profileFactor, weeklyVolume, DAY, WEEK, WEEKDAYS };
   if (typeof module !== 'undefined') module.exports = global.SimEngine;
 })(typeof window !== 'undefined' ? window : globalThis);

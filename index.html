@@ -71,13 +71,24 @@
   .hint { position:absolute; left:10px; bottom:10px; background:var(--panel); border:1px solid var(--line); border-radius:8px;
           padding:6px 10px; color:var(--muted); font-size:12px; pointer-events:none; max-width:calc(100% - 20px); }
   .node text { fill:var(--text); font-size:12px; pointer-events:none; }
+  .node g:not(.pill):not(.live), .node image { pointer-events:none; }
   .node .title { font-weight:600; }
   .node .lbl, .lbl { fill:var(--muted); font-size:11px; }
-  .node.sel rect.body { stroke-dasharray:5 3; stroke-width:3; }
+  .node.sel .body { stroke-dasharray:5 3; stroke-width:3; }
   .link { stroke:var(--muted); stroke-width:2; fill:none; }
   .link.sel { stroke:var(--accent); stroke-width:3; }
   .link.err { stroke:var(--crit); stroke-dasharray:6 4; }
   .errlbl { fill:var(--crit); font-size:11px; font-weight:600; }
+  .link.copy { stroke-dasharray:2 5; stroke-linecap:round; stroke-width:2.5; }
+  .link.tr { stroke:var(--ext); stroke-width:4; opacity:.8; }
+  .link.tr-band { stroke-dasharray:3 3; stroke-width:7; }
+  .link.tr-daten, .link.tr-post { stroke-dasharray:8 4; stroke-width:2.5; }
+  .copylbl { fill:var(--accent); }
+  #canvas.hasbg .node > text, #canvas.hasbg .node .live text, #canvas.hasbg #links .lbl { paint-order:stroke; stroke:var(--panel); stroke-width:3px; stroke-linejoin:round; }
+  #bg image { pointer-events:none; }
+  .osmAttr { position:absolute; right:6px; bottom:4px; font-size:10px; background:var(--panel); opacity:.85; padding:1px 5px; border-radius:4px; display:none; }
+  .osmAttr a { color:var(--muted); }
+  .pill.swap text { font-size:13px; }
   .linkhit { stroke:transparent; stroke-width:16; fill:none; cursor:pointer; }
   .pill { cursor:pointer; }
   .pill rect { stroke-width:1.5; }
@@ -156,7 +167,7 @@
     <button id="btnPlay" class="primary">▶ Start</button>
     <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
     <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
-    <span id="clock">bereit · v1.2</span>
+    <span id="clock">bereit · v1.3</span>
   </div>
   <div class="grp">
     <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
@@ -174,6 +185,7 @@
       <option value="export">Exportieren (JSON)</option>
       <option value="import">Importieren (JSON)</option>
     </select>
+    <input type="file" id="fileImg" accept="image/*" hidden>
     <input type="file" id="fileIn" accept=".json,application/json,text/plain" hidden>
     <input type="file" id="fileImp" accept=".bpmn,.xml,.xmi,.uml,.puml,.plantuml,.pu,.txt,text/xml,application/xml,text/plain" hidden>
   </div>
@@ -189,21 +201,22 @@
           <path d="M0,0 L10,5 L0,10 z" fill="currentColor" style="color:var(--crit)"/>
         </marker>
       </defs>
-      <g id="world"><g id="links"></g><g id="dots"></g><g id="nodes"></g></g>
+      <g id="world"><g id="bg"></g><g id="links"></g><g id="dots"></g><g id="nodes"></g></g>
     </svg>
     <div class="hint" id="hint"></div>
+    <div class="osmAttr" id="osmAttr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a></div>
   </div>
   <aside id="side"></aside>
 </main>
 
-<script src="engine.js?v=1.2"></script>
-<script src="scenarios.js?v=1.2"></script>
-<script src="importer.js?v=1.2"></script>
-<script src="baukasten.js?v=1.2"></script>
+<script src="engine.js?v=1.3"></script>
+<script src="scenarios.js?v=1.3"></script>
+<script src="importer.js?v=1.3"></script>
+<script src="baukasten.js?v=1.3"></script>
 <script>
 'use strict';
-const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS } = SimEngine;
-const APP_VERSION = '1.2';
+const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS, MODES, tripMinutes } = SimEngine;
+const APP_VERSION = '1.3';
 const SC = SimScenarios, PROFILES = SC.PROFILES;
 const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 const $ = s => document.querySelector(s);
@@ -228,7 +241,7 @@ function scDef(k) {
   return { ...b, label: c.label, custom: true, base: SC[c.base] ? c.base : 'behoerde', desc: c.desc || '',
     names: { ...b.names, ...(c.names || {}) }, worker: { ...b.worker, ...(c.worker || {}) },
     item: c.item || b.item, items: c.items || b.items, costs: { ...b.costs, ...(c.costs || {}) },
-    icons: c.icons || {}, colors: c.colors || {}, ownWords: !!(c.item || c.items || c.names || c.worker),
+    icons: c.icons || {}, colors: c.colors || {}, style: c.style, ownWords: !!(c.item || c.items || c.names || c.worker),
     example: () => {
       try { const d = JSON.parse(localStorage.getItem(STORE + ':' + k + ':entwurf')); if (d && Array.isArray(d.objects)) return d; } catch { /* leer */ }
       return { settings: b.example().settings, objects: [], links: [] };
@@ -414,7 +427,7 @@ function el(tag, attrs, parent) {
   for (const k in attrs) e.setAttribute(k, attrs[k]);
   if (parent) parent.appendChild(e); return e;
 }
-function applyView() { world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`); }
+function applyView() { world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`); if (model && bgType() === 'osm') renderBg(); }
 function fitText(t, max) {
   if (t.getComputedTextLength() <= max) return;
   let s = t.textContent;
@@ -466,11 +479,17 @@ const EMOJI = {
 };
 function iconKey(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'clearing' : o.worker || 'mensch') : o.type; }
 const AUTO_VEC = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'robot', extern: 'hourglass', clearing: 'clearing', sink: 'decision' };
-function drawIcon(g, o, color) {
+function drawIcon(g, o, color, big) {
   const k = iconKey(o);
-  // eigenes Symbol: Vektorgrafik aus dem Katalog oder beliebiges Emoji/Zeichen
+  // eigenes Symbol: Vektorgrafik aus dem Katalog, eigenes Bild oder beliebiges Emoji/Zeichen
   const own = o.icon || (sc().icons || {})[k];   // Symbol am Objekt, sonst das des Szenarios
-  const name = own ? (ICONS[own] ? own : null) : look() === 'behoerde' ? AUTO_VEC[k] : null;
+  const name = own ? (ICONS[own] ? own : null) : look() === 'behoerde' || big ? AUTO_VEC[k] : null;
+  if (big) {   // Symbol-Stil: groß in der Mitte des Kreises
+    const ic = name || own || (EMOJI[look()] || EMOJI.allgemein)[k];
+    putIcon(g, ic, W / 2 - 16, RS + 2 - 16, 32, color);
+    return;
+  }
+  if (own && isImg(own)) { el('image', { href: own, x: 10, y: 7, width: 26, height: 26, preserveAspectRatio: 'xMidYMid meet' }, g); return; }
   if (name) {
     const ig = el('g', { transform: 'translate(12,8)', fill: 'none', stroke: color, 'stroke-width': 1.8,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, g);
@@ -480,6 +499,54 @@ function drawIcon(g, o, color) {
     t.textContent = own || (EMOJI[look()] || EMOJI.allgemein)[k];
   }
 }
+const isImg = v => typeof v === 'string' && v.startsWith('data:image/');
+// Symbol zeichnen: Grafik aus dem Katalog, eigenes Bild oder Emoji/Zeichen (x, y = linke obere Ecke)
+function putIcon(parent, ic, x, y, size, color = 'var(--muted)') {
+  if (ICONS[ic]) {
+    const ig = el('g', { transform: `translate(${x},${y}) scale(${size / 24})`, fill: 'none', stroke: color, 'stroke-width': 1.8,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, parent);
+    ig.innerHTML = ICONS[ic]; return ig;
+  }
+  if (isImg(ic)) return el('image', { href: ic, x, y, width: size, height: size, preserveAspectRatio: 'xMidYMid meet' }, parent);
+  const t = el('text', { x: x + size / 2, y: y + size * 0.86, 'text-anchor': 'middle', style: `font-size:${size}px` }, parent);
+  t.textContent = ic; return t;
+}
+// Symbol-Stil: Kreis (Warteschlange: abgerundetes Quadrat) mit großem Symbol, Name darunter
+function drawSymbolNode(g, o, color) {
+  const cx = W / 2, cy = RS + 2;
+  const shape = o.type === 'queue'
+    ? el('rect', { class: 'body', x: cx - RS, y: cy - RS, width: 2 * RS, height: 2 * RS, rx: 10, fill: 'var(--panel)', stroke: color, 'stroke-width': 2.5 }, g)
+    : el('circle', { class: 'body', cx, cy, r: RS, fill: 'var(--panel)', stroke: color, 'stroke-width': 2.5 }, g);
+  if (o.color) el('circle', { cx, cy, r: RS, fill: o.color, opacity: 0.12, 'pointer-events': 'none' }, g);
+  if (o.worker === 'bot') el('circle', { cx, cy, r: RS - 4, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '3 3' }, g);
+  drawIcon(g, o, color, true);
+  const t1 = el('text', { x: cx, y: 2 * RS + 19, class: 'title', 'text-anchor': 'middle' }, g); t1.textContent = o.name; fitText(t1, W - 4);
+  const t2 = el('text', { x: cx, y: 2 * RS + 32, class: 'lbl', 'text-anchor': 'middle' }, g); t2.textContent = subtitle(o); fitText(t2, W - 4);
+  el('g', { class: 'live', transform: `translate(12,${2 * RS + 38})` }, g);
+  // Tausch Mensch ⇄ Bot: kleiner runder Knopf, das Symbol selbst zeigt Mensch oder Roboter
+  if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) {
+    const toBot = o.worker !== 'bot';
+    const p = el('g', { class: 'pill swap', transform: `translate(${cx + RS - 2},${cy - RS + 2})` }, g);
+    el('circle', { r: 11, fill: toBot ? 'var(--bot)' : 'var(--act)', stroke: 'var(--panel)', 'stroke-width': 1.5 }, p);
+    const t = el('text', { x: 0, y: 4, 'text-anchor': 'middle' }, p); t.textContent = '⇄';
+    el('title', {}, p).textContent = toBot ? `Durch ${sc().worker.bot} ersetzen` : `Wieder mit ${sc().worker.mensch} besetzen`;
+    p.addEventListener('pointerdown', e => { e.stopPropagation(); if (linkMode) return; sel = { kind: 'node', id: o.id }; setWorker(o, toBot ? 'bot' : 'mensch'); });
+  }
+  return shape;
+}
+// ---------- Produkte (Zwischen- und Endprodukte) ----------
+const PRODUCT_KINDS = { physisch: ['Physisch', '📦'], daten: ['Daten', '💾'], dokument: ['Dokument', '📄'], bescheid: ['Bescheid', '📜'],
+  person: ['Person', '🧑'], geld: ['Geld', '💶'], sonst: ['Sonstiges', '🔹'] };
+const products = () => (model && model.settings.products) || [];
+const prodById = id => products().find(p => p.id === id) || null;
+const productLabel = (id, withIcon) => { const p = prodById(id); return p ? (withIcon && p.icon ? p.icon + ' ' : '') + p.name : 'gleiches Produkt'; };
+// Bild eines Falls: Produkt, sonst das gewählte Symbol des Modells oder Szenarios
+function itemIcon(item) {
+  const p = item && item.product && prodById(item.product);
+  return (p && p.icon) || (model && model.settings.itemIcon) || (sc().icons || {}).item || null;
+}
+const minPerUnit = () => 60 * hoursPerUnit(model.settings.unit);
+const fmtKm = m => (+m || 0) < 1000 ? `${fmt(Math.round(+m || 0), 0)} m` : `${fmt((+m) / 1000, 1)} km`;
 function nodeColor(o) { return o.color || autoColor(o); }
 function autoColor(o) { return (sc().colors || {})[iconKey(o)] || baseColor(o); }
 function baseColor(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'var(--clear)' : WORKER_COLOR[o.worker || 'mensch']) : TYPE_COLOR[o.type]; }
@@ -498,19 +565,25 @@ function autoSubtitle(o) {
   return `${o.servers} ${o.servers > 1 ? 'Plätze' : 'Platz'} · ${describeDist(o.dist)}`;
 }
 
+// Darstellung der Objekte: Kästchen (Standard) oder große Symbole
+const symMode = () => ((model && model.settings.nodeStyle) || sc().style || 'kasten') === 'symbol';
+const RS = 26;   // Radius im Symbol-Stil
+const center = o => (symMode() ? [o.x + W / 2, o.y + RS + 2] : [o.x + W / 2, o.y + H / 2]);
 function edgePoint(o, tx, ty) {
-  const cx = o.x + W / 2, cy = o.y + H / 2, dx = tx - cx, dy = ty - cy;
+  const [cx, cy] = center(o), dx = tx - cx, dy = ty - cy;
   if (!dx && !dy) return [cx, cy];
+  if (symMode()) { const d = Math.hypot(dx, dy); return [cx + dx / d * (RS + 5), cy + dy / d * (RS + 5)]; }
   const s = Math.min(Math.abs((W / 2 + 4) / (dx || 1e-9)), Math.abs((H / 2 + 4) / (dy || 1e-9)));
   return [cx + dx * s, cy + dy * s];
 }
 function linkGeom(l) {
   const a = byId(l.from), b = byId(l.to);
-  const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
+  const [x1, y1] = edgePoint(a, ...center(b)), [x2, y2] = edgePoint(b, ...center(a));
   return { x1, y1, x2, y2 };
 }
 
 function render() {
+  syncDistances(); renderBg();
   gLinks.innerHTML = ''; gNodes.innerHTML = '';
   model.links.forEach((l, i) => {
     if (!byId(l.from) || !byId(l.to)) return;
@@ -518,14 +591,21 @@ function render() {
     if (l.error && !(from.worker === 'bot' && +from.errorRate > 0)) return;   // Fehlerpfeil nur, wenn ein Bot Fehler macht
     const g = linkGeom(l), d = `M${g.x1},${g.y1} L${g.x2},${g.y2}`;
     const isSel = sel && sel.kind === 'link' && sel.idx === i;
-    el('path', { d, class: 'link' + (l.error ? ' err' : '') + (isSel ? ' sel' : ''), 'marker-end': l.error ? 'url(#arrowErr)' : 'url(#arrow)' }, gLinks);
+    const tr = !l.error && l.transport && tripMinutes(l.transport) > 0 ? l.transport : null;
+    el('path', { d, class: 'link' + (l.error ? ' err' : '') + (l.copy ? ' copy' : '') + (tr ? ' tr tr-' + (tr.mode || 'sonst') : '') + (isSel ? ' sel' : ''), 'marker-end': l.error ? 'url(#arrowErr)' : 'url(#arrow)' }, gLinks);
+    if (tr || l.copy) {
+      const mx = g.x1 + (g.x2 - g.x1) * 0.5, my = g.y1 + (g.y2 - g.y1) * 0.5;
+      const t = el('text', { x: mx, y: my + (tr && l.copy ? 14 : 4), class: 'linklbl trlbl', 'text-anchor': 'middle' }, gLinks);
+      t.textContent = tr ? `${(MODES[tr.mode] || MODES.sonst).icon} ${fmtKm(tr.meters)} · ${shortDur(tripMinutes(tr) / minPerUnit())}` : '';
+      if (l.copy) { const c = el('text', { x: mx, y: my + (tr ? -4 : 4), class: 'linklbl copylbl', 'text-anchor': 'middle' }, gLinks); c.textContent = `＋ ${productLabel(l.product, true)}${+l.qty > 1 ? ' ×' + l.qty : ''}`; }
+    }
     if (l.error) {
       const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.5 + 6, y: g.y1 + (g.y2 - g.y1) * 0.5 + 4, class: 'errlbl' }, gLinks);
       t.textContent = `⚠ ${from.errorRate} % Fehler`;
     }
     const hit = el('path', { d, class: 'linkhit' }, gLinks);
     hit.addEventListener('pointerdown', e => { e.stopPropagation(); sel = { kind: 'link', idx: i }; render(); renderSide(); });
-    const pct = !l.error && from.routing === 'prozent' ? (+l.weight || 0) + ' %' : '';
+    const pct = !l.error && !l.copy && from.routing === 'prozent' ? (+l.weight || 0) + ' %' : '';
     if (pct || l.label) {
       const t = el('text', { x: g.x1 + (g.x2 - g.x1) * 0.45 + 5, y: g.y1 + (g.y2 - g.y1) * 0.45 - 5, class: l.label ? 'linklbl' : 'lbl' }, gLinks);
       t.textContent = [pct, l.label].filter(Boolean).join(' · ');
@@ -537,6 +617,7 @@ function render() {
     const g = el('g', { class: 'node' + (isSel ? ' sel' : ''), transform: `translate(${o.x},${o.y})`, 'data-id': o.id, style: 'cursor:grab' }, gNodes);
     el('title', {}, g).textContent = o.desc ? `${o.name}\n${o.desc}` : o.name;
     el('g', { class: 'pile' }, g);
+    if (symMode()) { drawSymbolNode(g, o, color); g.addEventListener('pointerdown', e => nodeDown(e, o)); continue; }
     el('rect', { class: 'body', width: W, height: H, rx: o.type === 'queue' ? 5 : 12, fill: 'var(--panel)', stroke: color, 'stroke-width': 2 }, g);
     if (o.color) el('rect', { class: 'tint', width: W, height: H, rx: o.type === 'queue' ? 5 : 12, fill: o.color, opacity: 0.1, 'pointer-events': 'none' }, g);
     if (o.worker === 'bot') el('rect', { x: 3, y: 3, width: W - 6, height: H - 6, rx: 9, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '3 3' }, g);
@@ -568,10 +649,21 @@ function stauLevel(n) {
 }
 
 // Arbeitsstapel über der Warteschlange
-function drawPile(pg, count) {
+function drawPile(pg, count, items) {
   pg.innerHTML = '';
   if (!count) return;
   const lvl = stauLevel(count), maxL = 30, shown = Math.min(count, maxL);
+  // eigene Darstellung der Fälle (Produkt oder gewähltes Symbol): Raster aus Symbolen
+  if (items ? items.slice(0, shown).some(it => itemIcon(it)) : itemIcon(null)) {
+    for (let i = 0; i < shown; i++) {
+      const row = Math.floor(i / 6), col = i % 6, ic = itemIcon(items ? items[i] : null) || '•';
+      putIcon(pg, ic, W / 2 - 36 + col * 13, -16 - row * 14, 13);
+    }
+    const rows = Math.ceil(shown / 6), top = -16 - (rows - 1) * 14;
+    if (lvl !== 'ok') pg.insertBefore(el('rect', { x: W / 2 - 39, y: top - 2, width: 84, height: rows * 14 + 3, rx: 4, fill: `var(--${lvl})`, opacity: 0.18 }, pg), pg.firstChild);
+    if (count > maxL) { const t = el('text', { x: W / 2, y: top - 6, 'text-anchor': 'middle', class: 'title' }, pg); t.textContent = `+${count - maxL}`; }
+    return;
+  }
   const fill = { ok: 'var(--paper)', warn: 'var(--paper-warn)', crit: 'var(--paper-crit)' }[lvl];
   if (look() === 'fertigung') {
     for (let i = 0; i < shown; i++) {
@@ -599,16 +691,16 @@ function drawPile(pg, count) {
 function renderLive() {
   for (const g of gNodes.children) {
     const live = g.querySelector('.live'); live.innerHTML = '';
-    const pile = g.querySelector('.pile'), body = g.querySelector('rect.body');
+    const pile = g.querySelector('.pile'), body = g.querySelector('.body');
     const o = byId(g.dataset.id);
     body.setAttribute('stroke', nodeColor(o)); body.setAttribute('stroke-width', 2);
     g.style.opacity = 1;
     if (!sim) { pile.innerHTML = ''; continue; }
     const n = sim.nodes[g.dataset.id]; if (!n) continue;
-    const txt = (s, cls = 'lbl') => { const t = el('text', { x: 0, y: 12, class: cls }, live); t.textContent = s; return t; };
+    const txt = (s, cls = 'lbl') => { const t = el('text', symMode() ? { x: W / 2 - 12, y: 12, class: cls, 'text-anchor': 'middle' } : { x: 0, y: 12, class: cls }, live); t.textContent = s; return t; };
     if (n.type === 'queue') {
       const len = n.items.length, lvl = stauLevel(len);
-      drawPile(pile, len);
+      drawPile(pile, len, n.items);
       const word = bWords() ? (len === 1 ? 'Akte' : 'Akten') : len === 1 && !model.settings.itemsName ? sc().item : itemsW();
       const t = txt(`${lvl === 'crit' ? '⛔ Stau · ' : lvl === 'warn' ? '⚠ ' : ''}${len} ${word}`, 'title');
       if (lvl !== 'ok') {
@@ -632,7 +724,10 @@ function renderLive() {
       const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live);
       t.textContent = `✓ ${n.done}`;
     } else if (n.type === 'source') txt(`${n.created} ${bWords() ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
-    else if (n.type === 'sink') txt(`${n.count} ${bWords() ? 'Bescheide' : 'fertig'}`);
+    else if (n.type === 'sink') {
+      const ps = Object.entries(n.byProduct || {}).filter(([k]) => k && prodById(k));
+      txt(ps.length ? ps.map(([k, b]) => `${prodById(k).icon || '•'} ${b.count}`).join('  ') : `${n.count} ${bWords() ? 'Bescheide' : 'fertig'}`);
+    }
   }
 }
 
@@ -642,14 +737,33 @@ function renderDots(now) {
     const m = moving[i], p = (now - m.start) / 400;
     if (p >= 1) { moving.splice(i, 1); continue; }
     const a = byId(m.from), b = byId(m.to); if (!a || !b) continue;
-    const [x1, y1] = edgePoint(a, b.x + W / 2, b.y + H / 2), [x2, y2] = edgePoint(b, a.x + W / 2, a.y + H / 2);
+    const [x1, y1] = edgePoint(a, ...center(b)), [x2, y2] = edgePoint(b, ...center(a));
     const x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p;
-    if (look() === 'behoerde') {
+    if (m.icon) putIcon(gDots, m.icon, x - 7, y - 7, 14);
+    else if (look() === 'behoerde') {
       el('rect', { x: x - 5, y: y - 6.5, width: 10, height: 13, rx: 1, fill: 'var(--paper)', stroke: 'var(--muted)', 'stroke-width': 1 }, gDots);
       el('path', { d: `M${x - 3},${y - 3} h6 M${x - 3},${y} h6 M${x - 3},${y + 3} h4`, stroke: 'var(--muted)', 'stroke-width': 0.8 }, gDots);
     } else if (look() === 'fertigung') {
       el('rect', { x: x - 6, y: y - 5, width: 12, height: 10, rx: 1.5, fill: 'var(--paper-warn)', stroke: 'var(--paper-edge)' }, gDots);
     } else el('circle', { cx: x, cy: y, r: 5, fill: nodeColor(a), stroke: 'var(--panel)', 'stroke-width': 1.5 }, gDots);
+  }
+  drawTransit();
+}
+// Fälle unterwegs auf einer Strecke: Fahrzeug an der aktuellen Position
+function drawTransit() {
+  if (!sim) return;
+  for (const n of Object.values(sim.nodes)) {
+    if (n.type !== 'transport' || (!n.moving.length && !n.blocked.length)) continue;
+    const a = byId(n.link.from), b = byId(n.link.to); if (!a || !b) continue;
+    const [x1, y1] = edgePoint(a, ...center(b)), [x2, y2] = edgePoint(b, ...center(a));
+    const ic = (MODES[n.transport.mode] || MODES.sonst).icon;
+    const list = n.moving.slice(0, 40).map(it => [it, Math.min(1, (sim.t - it.trStart) / (it.trD || 1))]).concat(n.blocked.slice(0, 10).map(it => [it, 1]));
+    for (const [it, p] of list) {
+      const x = x1 + (x2 - x1) * p, y = y1 + (y2 - y1) * p;
+      const g = el('g', { class: 'veh', transform: `translate(${x},${y})` }, gDots);
+      const t = el('text', { x: 0, y: 6, 'text-anchor': 'middle', style: 'font-size:17px' }, g); t.textContent = ic;
+      const ii = itemIcon(it); if (ii) putIcon(g, ii, 4, -14, 11);
+    }
   }
 }
 
@@ -780,9 +894,10 @@ function renderSide() {
       h += calOn() ? profileEditor(o) : `<div class="box small">Aufkommen nach Uhrzeit und Wochentag: <button id="btnCalOn">🕒 Kalender einschalten</button></div>`;
       h += field(`${esc(itemsW())} je Ankunft`, num('batch', o.batch || 1, 'min="1" step="1"'));
       h += field('Max. Anzahl (0 = ∞)', num('limit', o.limit || 0, 'min="0" step="1"'));
+      h += productField(o, 'Startet als Produkt', '— kein Produkt —');
     }
     if (o.type === 'queue') h += field('Kapazität (0 = ∞)', num('capacity', o.capacity || 0, 'min="0" step="1"'));
-    if (o.type === 'activity') h += activityEditor(o, u);
+    if (o.type === 'activity') h += activityEditor(o, u) + productField(o, 'Ergebnis dieses Schritts', 'unverändert weiter');
     if (o.type !== 'sink') h += routingEditor(o);
     h += '<div class="row"><button id="sideDup">⧉ Duplizieren</button><button id="sideDel">Objekt löschen</button></div>';
     if (o.type === 'activity' && o.worker !== 'extern' && !o.clearing) h += compareBox(o);
@@ -793,9 +908,10 @@ function renderSide() {
     h += `<h2>${l.error ? '⚠ Fehlerpfad (Klärfälle)' : 'Verbindung'}</h2><p>${esc(from.name)} → ${esc(byId(l.to).name)}</p>`;
     if (!l.error) {
       h += field('Beschriftung', `<input id="linkLabel" value="${esc(l.label || '')}" placeholder="z. B. „unvollständig“">`);
-      if (from.routing === 'prozent') h += field('Anteil (%)', `<input type="number" min="0" data-link="${sel.idx}" value="${+l.weight || 0}">`);
+      h += linkEditor(l, from);
     } else h += `<p class="muted small">Die Fehlerquote stellst du beim Bot „${esc(from.name)}“ ein.</p>`;
     h += '<div class="row"><button id="sideDel">Verbindung löschen</button></div>';
+    if (!l.error) h += resultsFor(`${l.from}~${l.to}`);
   } else if (sideMode === 'newScenario') h += newScenarioPanel();
   else if (sideMode === 'scenario') h += scenarioPanel();
   else if (sideMode === 'importStart') h += importStartPanel();
@@ -811,7 +927,7 @@ function renderSide() {
 function lookEditor(o) {
   const icons = Object.keys(ICONS).map(k => `<button data-icon="${k}" title="${esc(ICON_NAMES[k] || k)}" class="${o.icon === k ? 'on' : ''}" style="color:${nodeColor(o)}">${iconSvg(k)}</button>`).join('');
   const emos = EMOJIS.map(e => `<button data-icon="${e}" class="${o.icon === e ? 'on' : ''}">${e}</button>`).join('');
-  const own = o.icon && !ICONS[o.icon] && !EMOJIS.includes(o.icon) ? o.icon : '';
+  const own = o.icon && !ICONS[o.icon] && !EMOJIS.includes(o.icon) && !isImg(o.icon) ? o.icon : '';
   return `<details class="look" ${lookOpen ? 'open' : ''}><summary>🎨 Darstellung & Texte</summary>
     ${field('Untertitel', `<input data-k="note" value="${esc(o.note || '')}" placeholder="${esc(autoSubtitle(o))}">`)}
     <p class="muted small" style="margin:0">Leer lassen = automatisch (zeigt die Einstellungen).</p>
@@ -819,6 +935,7 @@ function lookEditor(o) {
       <textarea data-k="desc" rows="2" placeholder="Erscheint als Tooltip und hier im Panel">${esc(o.desc || '')}</textarea></label>
     <h3>Symbol</h3><div class="iconGrid"><button data-icon="" title="automatisch" class="${!o.icon ? 'on' : ''}" style="font-size:12px">Auto</button>${icons}${emos}</div>
     ${field('Eigenes Emoji / Zeichen', `<input id="iconTxt" maxlength="8" value="${esc(own)}" placeholder="z. B. 🏥 oder A1">`)}
+    <div class="row"><button data-imgfor="obj">🖼 Eigenes Bild als Symbol</button>${isImg(o.icon) ? '<span class="muted small">eigenes Bild aktiv</span>' : ''}</div>
     <h3>Farbe</h3><div class="swatches"><button data-color="" title="automatisch" class="${!o.color ? 'on' : ''}" style="background:${autoColor(o)}">A</button>${
       SWATCHES.map(c => `<button data-color="${c}" title="${c}" class="${o.color === c ? 'on' : ''}" style="background:${c}"></button>`).join('')}
       <input type="color" id="colorIn" value="${/^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color : '#2563eb'}" title="eigene Farbe"></div>
@@ -905,7 +1022,9 @@ function routingEditor(o) {
   let h = '<h3>Weiterleitung</h3>';
   h += field('Regel', `<select data-k="routing">${Object.entries(ROUTING).map(([k, v]) =>
     `<option value="${k}" ${k === o.routing ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
-  const outs = model.links.map((l, i) => ({ l, i })).filter(x => x.l.from === o.id);
+  const outs = model.links.map((l, i) => ({ l, i })).filter(x => x.l.from === o.id && !x.l.error && !x.l.copy);
+  const extra = model.links.filter(l => l.from === o.id && l.copy && byId(l.to));
+  if (extra.length) h += extra.map(l => `<p class="muted small">＋ Zusatz-Ausgabe: ${esc(productLabel(l.product, true))}${+l.qty > 1 ? ' ×' + l.qty : ''} → ${esc(byId(l.to).name)}</p>`).join('');
   if (!outs.length) h += '<p class="err">⚠ Noch keine ausgehende Verbindung.</p>';
   for (const { l, i } of outs) {
     h += o.routing === 'prozent'
@@ -937,6 +1056,7 @@ function overviewPanel(u) {
   h += overallResults();
   h += potentialBlock();
   if (lastResults && lastResults.series) h += chartBlock(queueIds(), `${look() === 'behoerde' ? 'Arbeitsvorrat in den Körben' : 'Warteschlangen'} im Zeitverlauf`);
+  h += displaySettings() + productsEditor();
   h += '<h3>Simulation</h3>';
   h += calendarSettings();
   h += field(`Laufzeit (${u})${calOn() ? ` <span class="muted">= ${fmt(s.duration / WEEK, 1)} Wochen</span>` : ''}`, `<input type="number" min="1" data-s="duration" value="${s.duration}">`);
@@ -992,7 +1112,7 @@ function bindSide(side) {
     save(); buildHeader(); renderSide();
   });
   const dup = $('#sideDup'); if (dup) dup.onclick = () => duplicate(byId(sel.id));
-  bindVariants(side); bindExperiment(side); bindImport(side); bindBaukasten(side);
+  bindVariants(side); bindExperiment(side); bindImport(side); bindBaukasten(side); bindDisplay(side);
   side.querySelectorAll('[data-link]').forEach(inp => inp.onchange = () => { model.links[+inp.dataset.link].weight = +inp.value; changed(); });
   side.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => {
     model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value.trim();
@@ -1150,7 +1270,7 @@ function resultsFor(id) {
   const src = lastTrials || lastResults; if (!src || !src.objects[id]) return '';
   const r = src.objects[id];
   let h = `<h3>Ergebnisse${lastTrials ? ` (Ø aus ${lastTrials.n} Versuchen, 95 %-KI)` : ''}</h3>${liveWarning()}<table>`;
-  for (const k in r) if (k !== 'name' && k !== 'type') h += `<tr><td>${keyLabel(k)}</td>${valCell(k, r[k])}</tr>`;
+  for (const k in r) if (!['name', 'type', 'from', 'to'].includes(k)) h += `<tr><td>${keyLabel(k)}</td>${valCell(k, r[k])}</tr>`;
   if (r.type === 'activity') {
     const b = mean(r['Auslastung %']), bl = mean(r['Blockiert %']);
     h += `<tr><td colspan="2"><div class="bar"><div style="width:${b}%;background:var(--busy)"></div>
@@ -1203,7 +1323,24 @@ function overallResults() {
     }
     if (r.type === 'source' && mean(r['Abgewiesen']) > 0) h += `<tr><td>${esc(r.name)}</td><td class="n crit">⚠ ${fmt(mean(r['Abgewiesen']), 1)} abgewiesen</td></tr>`;
   }
-  return h + '</table>';
+  for (const [id, r] of Object.entries(src.objects)) {   // Strecken mit begrenzten Fahrzeugen
+    if (r.type !== 'transport' || r['Auslastung Fahrzeuge %'] == null || !byId(r.from) || !byId(r.to)) continue;
+    const load = mean(r['Auslastung Fahrzeuge %']), lvl = load > 90 ? 'crit' : load > 75 ? 'warn' : '';
+    h += `<tr><td>${(MODES[(model.links.find(l => l.from === r.from && l.to === r.to) || {}).transport?.mode] || MODES.sonst).icon} ${esc(r.name)}: ${esc(byId(r.from).name)} → ${esc(byId(r.to).name)}</td>
+      <td class="n ${lvl}">${fmt(load, 0)} % unterwegs</td></tr>`;
+  }
+  h += '</table>';
+  const P = src.products || {};
+  if (products().some(p => P[p.id])) {
+    h += `<h3>Produkte</h3><table><tr><th>Produkt</th><th class="n">Anzahl fertig</th><th class="n">Ø Durchlaufzeit</th></tr>`;
+    for (const p of products()) {
+      const x = P[p.id]; if (!x) continue;
+      h += `<tr><td>${esc(p.icon || '')} ${esc(p.name)} <span class="muted small">${esc((PRODUCT_KINDS[p.kind] || PRODUCT_KINDS.sonst)[0])}</span></td>${valCell('Anzahl', x.count)}${
+        x['Ø Durchlaufzeit'] == null ? '<td class="n muted small">Nebenprodukt</td>' : valCell('Ø Durchlaufzeit', x['Ø Durchlaufzeit'])}</tr>`;
+    }
+    h += '</table>';
+  }
+  return h;
 }
 function bottleneckOf(src) {
   let best = null;
@@ -1709,7 +1846,7 @@ function tuneArrivals(m) {
   if (!srcs.length) return;
   const visits = {}, outs = {};
   for (const o of m.objects) { visits[o.id] = 0; outs[o.id] = []; }
-  for (const l of m.links) if (!l.error && outs[l.from]) outs[l.from].push(l);
+  for (const l of m.links) if (!l.error && !l.copy && outs[l.from]) outs[l.from].push(l);
   let flow = {}; for (const s of srcs) flow[s.id] = 1 / srcs.length;
   for (let it = 0; it < 300 && Object.keys(flow).length; it++) {
     const next = {};
@@ -1807,8 +1944,8 @@ $('#fileImp').onchange = async e => {
 // ---------- Szenario-Baukasten: eigene Szenarien anlegen und gestalten ----------
 const BK = FlowBaukasten;
 // Startfarbe der Farbwahl, solange keine eigene Farbe gesetzt ist (entspricht etwa der automatischen)
-const PART_HEX = { source: '#16a34a', queue: '#d97706', mensch: '#2563eb', bot: '#0d9488', extern: '#64748b', clearing: '#db2777', sink: '#7c3aed' };
-const PART_LABEL = { source: 'Eingang', queue: 'Warteschlange', mensch: 'Mensch', bot: 'Bot', extern: 'Wartezeit', clearing: 'Klärung (Clearing)', sink: 'Ausgang' };
+const PART_HEX = { item: '#6b7280', source: '#16a34a', queue: '#d97706', mensch: '#2563eb', bot: '#0d9488', extern: '#64748b', clearing: '#db2777', sink: '#7c3aed' };
+const PART_LABEL = { item: 'Fall (Stapel und Animation)', source: 'Eingang', queue: 'Warteschlange', mensch: 'Mensch', bot: 'Bot', extern: 'Wartezeit', clearing: 'Klärung (Clearing)', sink: 'Ausgang' };
 const START_OPTS = { start: 'Kleiner Startablauf (Eingang → Warteschlange → Arbeitsplatz → Ausgang)', leer: 'Leere Fläche',
   kopie: 'Kopie des aktuellen Modells', behoerde: 'Vorlage: Behörde', allgemein: 'Vorlage: Allgemein', fertigung: 'Vorlage: Fertigung' };
 let bk = { label: '', base: 'behoerde', start: 'start', desc: '', answer: '', error: '', showPrompt: false };
@@ -1906,6 +2043,8 @@ function newScenarioPanel() {
 // Symbol eines Bausteins (wie im Modell gezeichnet) als kleine Vorschau
 function partPreview(part) {
   const own = (sc().icons || {})[part];
+  if (part === 'item') return `<span class="pv">${own ? isImg(own) ? `<img src="${own}" width="22" height="22" alt="">` : ICONS[own] ? iconSvg(own, 22) : esc(own) : bWords() ? '📄' : look() === 'fertigung' ? '📦' : '•'}</span>`;
+  if (isImg(own)) return `<span class="pv"><img src="${own}" width="22" height="22" alt=""></span>`;
   const auto = look() === 'behoerde' ? AUTO_VEC[part] : null;
   const fake = { type: part === 'source' || part === 'queue' || part === 'sink' ? part : 'activity', worker: ['mensch', 'bot', 'extern'].includes(part) ? part : 'mensch', clearing: part === 'clearing' };
   const color = autoColor(fake);
@@ -1915,7 +2054,7 @@ function partPreview(part) {
 }
 function partName(part) {
   const s = sc();
-  const t = { source: s.names.source, queue: s.names.queue, mensch: s.worker.mensch, bot: s.worker.bot, extern: s.worker.extern, clearing: 'Clearing', sink: s.names.sink }[part];
+  const t = { item: s.item, source: s.names.source, queue: s.names.queue, mensch: s.worker.mensch, bot: s.worker.bot, extern: s.worker.extern, clearing: 'Clearing', sink: s.names.sink }[part];
   return t && t !== PART_LABEL[part] ? `${PART_LABEL[part]} <span class="muted">„${esc(t)}“</span>` : PART_LABEL[part];
 }
 function scenarioPanel() {
@@ -1933,6 +2072,7 @@ function scenarioPanel() {
   h += field('Name', `<input id="scLabel" value="${esc(c.label)}">`);
   h += `<label class="f"><span>Beschreibung</span><textarea id="scDesc" rows="2" placeholder="Worum geht es in diesem Szenario?">${esc(c.desc || '')}</textarea></label>`;
   h += field('Grafik-Stil', `<select id="scBase">${Object.entries(BASES).map(([k, v]) => `<option value="${k}" ${k === c.base ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
+  h += field('Objekte zeigen als', `<select id="scStyle"><option value="kasten">▭ Kästchen mit Symbol</option><option value="symbol" ${c.style === 'symbol' ? 'selected' : ''}>◯ Große Symbole (Mensch oder Roboter statt Text)</option></select>`);
   h += `<h3>Begriffe</h3><p class="muted small">Leer lassen = Begriff des Grafik-Stils (grau).</p>`;
   h += term('item', 'Ein Fall heißt') + term('items', 'Mehrere Fälle heißen');
   h += term('names.source', 'Eingang heißt') + term('names.queue', 'Warteschlange heißt') + term('names.activity', 'Arbeitsplatz heißt') + term('names.sink', 'Ausgang heißt');
@@ -1941,11 +2081,11 @@ function scenarioPanel() {
   h += '<table class="parts">';
   const opts = cur => `<option value="">Automatisch</option><optgroup label="Grafiken">${Object.keys(ICONS).map(k => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(ICON_NAMES[k] || k)}</option>`).join('')}</optgroup>
     <optgroup label="Emojis">${EMOJIS.map(e => `<option value="${e}" ${cur === e ? 'selected' : ''}>${e}</option>`).join('')}</optgroup>
-    ${cur && !ICONS[cur] && !EMOJIS.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''}`;
+    ${cur && !ICONS[cur] && !EMOJIS.includes(cur) ? `<option value="${esc(cur)}" selected>${isImg(cur) ? 'Eigenes Bild' : esc(cur)}</option>` : ''}`;
   for (const p of BK.PARTS) {
     const col = (c.colors || {})[p];
-    h += `<tr><td>${partPreview(p)}</td><td>${partName(p)}<br><select data-scicon="${p}">${opts((c.icons || {})[p])}</select></td>
-      <td><input type="color" data-sccol="${p}" value="${col || PART_HEX[p]}" title="${col ? 'Eigene Farbe' : 'Automatische Farbe – antippen, um eine eigene zu wählen'}">${col ? `<br><button data-sccolx="${p}" title="Farbe zurücksetzen" class="small">auto</button>` : ''}</td></tr>`;
+    h += `<tr><td>${partPreview(p)}</td><td>${partName(p)}<br><select data-scicon="${p}">${opts((c.icons || {})[p])}</select><button data-scimg="${p}" title="Eigenes Bild hochladen">🖼</button></td>
+      <td>${p === 'item' ? '' : `<input type="color" data-sccol="${p}" value="${col || PART_HEX[p]}" title="${col ? 'Eigene Farbe' : 'Automatische Farbe – antippen, um eine eigene zu wählen'}">${col ? `<br><button data-sccolx="${p}" title="Farbe zurücksetzen" class="small">auto</button>` : ''}`}</td></tr>`;
   }
   h += '</table>';
   h += `<h3>Kosten-Vorgaben für neue Arbeitsplätze</h3>`;
@@ -1994,6 +2134,7 @@ function bindBaukasten(side) {
   on('scLabel', 'onchange', e => { if (e.target.value.trim()) updateDef(c => { c.label = e.target.value.trim(); }); });
   on('scDesc', 'onchange', e => updateDef(c => { c.desc = e.target.value; }));
   on('scBase', 'onchange', e => updateDef(c => { c.base = e.target.value; }));
+  on('scStyle', 'onchange', e => { delete model.settings.nodeStyle; updateDef(c => { c.style = e.target.value; }); fitView(); });
   side.querySelectorAll('[data-scterm]').forEach(inp => inp.onchange = () => updateDef(c => {
     const [a, k] = inp.dataset.scterm.split('.');
     if (k) c[a] = { ...(c[a] || {}), [k]: inp.value }; else c[a] = inp.value;
@@ -2017,6 +2158,232 @@ function bindBaukasten(side) {
   });
   on('scExport', 'onclick', () => { const f = $('#fileMenu'); f.value = 'export'; f.onchange({ target: f }); });
   on('scDelete', 'onclick', () => { if (confirm(`Szenario „${sc().label}“ mit allen Varianten löschen?`)) deleteScenario(scKey, 'behoerde'); });
+}
+
+// ---------- Darstellung, Hintergrund (Karte/Lageplan), Strecken und Produkte ----------
+const ITEM_PICKS = ['📄', '✉️', '📦', '💾', '🧑', '🚗', '🔩', '🧾'];
+const DETOUR = { fuss: 1.25, rad: 1.25, auto: 1.3, lkw: 1.3, stapler: 1.1 };
+const bg = () => (model && model.settings.bg) || {};
+const bgType = () => bg().type || '';
+// Meter je Bildpunkt der Zeichenfläche (0 = kein Maßstab)
+function mPerPx() {
+  const b = bg();
+  if (b.type === 'osm') return 156543.03392 * Math.cos((+b.lat || 0) * Math.PI / 180) / Math.pow(2, +b.zoom || 15);
+  if (b.type === 'plan' && b.w && +b.widthM > 0) return +b.widthM / b.w;
+  return 0;
+}
+const lon2x = (lon, z) => (lon + 180) / 360 * 256 * Math.pow(2, z);
+const lat2y = (lat, z) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 256 * Math.pow(2, z); };
+let bgKey = '';
+function renderBg() {
+  const g = $('#bg'), b = bg();
+  $('#osmAttr').style.display = b.type === 'osm' ? 'block' : 'none';
+  svg.classList.toggle('hasbg', !!(b.type === 'osm' || (b.type === 'plan' && b.img)));
+  if (b.type === 'plan' && b.img) {
+    const key = `plan|${b.img.length}|${b.w}|${b.opacity}`;
+    if (key !== bgKey) { g.innerHTML = ''; el('image', { href: b.img, x: 0, y: 0, width: b.w, height: b.h, opacity: b.opacity ?? 0.6 }, g); bgKey = key; }
+    return;
+  }
+  if (b.type !== 'osm') { if (bgKey) { g.innerHTML = ''; bgKey = ''; } return; }
+  const z = Math.round(+b.zoom || 15), n = Math.pow(2, z);
+  const px0 = lon2x(+b.lon || 0, z) - (+b.ox || 0), py0 = lat2y(+b.lat || 0, z) - (+b.oy || 0);
+  const r = svg.getBoundingClientRect();
+  const wx0 = -view.x / view.k, wy0 = -view.y / view.k, wx1 = (r.width - view.x) / view.k, wy1 = (r.height - view.y) / view.k;
+  const tx0 = Math.floor((wx0 + px0) / 256), tx1 = Math.floor((wx1 + px0) / 256);
+  const ty0 = Math.max(0, Math.floor((wy0 + py0) / 256)), ty1 = Math.min(n - 1, Math.floor((wy1 + py0) / 256));
+  const key = [z, b.lat, b.lon, b.ox, b.oy, tx0, tx1, ty0, ty1, b.opacity].join('|');
+  if (key === bgKey) return;
+  bgKey = key; g.innerHTML = '';
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 150) return;   // zu weit herausgezoomt: keine Kacheln laden
+  for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++)
+    el('image', { href: `https://tile.openstreetmap.org/${z}/${((tx % n) + n) % n}/${ty}.png`, x: tx * 256 - px0, y: ty * 256 - py0,
+      width: 256.5, height: 256.5, opacity: b.opacity ?? 0.7 }, g);
+}
+// Entfernungen „aus der Karte“: Luftlinie zwischen den Objekten × Umwegfaktor
+function syncDistances() {
+  if (!model) return;
+  const k = mPerPx(); if (!k) return;
+  for (const l of model.links) {
+    const tr = l.transport, a = byId(l.from), b = byId(l.to);
+    if (!tr || !tr.auto || !a || !b) continue;
+    const [x1, y1] = center(a), [x2, y2] = center(b);
+    tr.meters = Math.round(Math.hypot(x2 - x1, y2 - y1) * k * (DETOUR[tr.mode] || 1));
+  }
+}
+function productField(o, label, none) {
+  if (!products().length) return '';
+  return field(label, `<select data-k="product"><option value="">${esc(none)}</option>${products().map(p =>
+    `<option value="${esc(p.id)}" ${o.product === p.id ? 'selected' : ''}>${esc((p.icon ? p.icon + ' ' : '') + p.name)}</option>`).join('')}</select>`);
+}
+function linkEditor(l, from) {
+  let h = '';
+  if (from.type === 'activity') {
+    h += `<h3>Art der Verbindung</h3><div class="seg"><button data-lkind="move" class="${l.copy ? '' : 'on'}">➜ Weiterleitung</button><button data-lkind="copy" class="${l.copy ? 'on' : ''}">＋ Zusatz-Ausgabe</button></div>`;
+    h += `<p class="muted small">${l.copy ? `Bei jedem Abschluss von „${esc(from.name)}“ entsteht zusätzlich ein neues Objekt (z. B. ein Datensatz, eine Kopie oder ein Zwischenprodukt). Der Fall selbst geht seinen normalen Weg weiter.`
+      : 'Der Fall geht diesen Weg weiter.'}</p>`;
+  }
+  if (l.copy) {
+    h += field('Produkt', `<select id="lProd"><option value="">${products().length ? 'wie der Fall' : '— erst Produkte anlegen —'}</option>${products().map(p =>
+      `<option value="${esc(p.id)}" ${l.product === p.id ? 'selected' : ''}>${esc((p.icon ? p.icon + ' ' : '') + p.name)}</option>`).join('')}</select>`);
+    h += field('Menge je Abschluss', `<input type="number" min="1" step="1" id="lQty" value="${+l.qty || 1}">`);
+  } else if (from.routing === 'prozent') h += field('Anteil (%)', `<input type="number" min="0" data-link="${sel.idx}" value="${+l.weight || 0}">`);
+  const tr = l.transport || {}, on = !!l.transport;
+  h += `<h3>Strecke</h3><p class="muted small">Muss zwischen den beiden Schritten ein Weg zurückgelegt werden? Die Fahrzeit kommt zur Durchlaufzeit dazu.</p>`;
+  h += field('Verkehrsmittel', `<select id="trMode"><option value="">— keine Strecke (sofort) —</option>${Object.entries(MODES).map(([k, m]) =>
+    `<option value="${k}" ${on && tr.mode === k ? 'selected' : ''}>${m.icon} ${m.label}</option>`).join('')}</select>`);
+  if (on) {
+    const k = mPerPx(), M = MODES[tr.mode] || MODES.sonst;
+    if (k) h += `<label class="f"><span>Entfernung aus ${bgType() === 'osm' ? 'der Karte' : 'dem Lageplan'}<br><span class="muted small">Luftlinie${DETOUR[tr.mode] ? ` × ${fmt(DETOUR[tr.mode], 2)} Umweg` : ''}</span></span><input type="checkbox" id="trAuto" ${tr.auto ? 'checked' : ''} style="width:auto"></label>`;
+    h += field('Entfernung (Meter)', `<input type="number" min="0" step="any" data-tr="meters" value="${+tr.meters || 0}" ${tr.auto && k ? 'disabled' : ''}>`);
+    h += field('Geschwindigkeit (km/h)', `<input type="number" min="0" step="any" data-tr="kmh" value="${tr.kmh ?? ''}" placeholder="${M.kmh >= 1e5 ? 'sofort' : fmt(M.kmh, 1)}">`);
+    h += field('Laden / Übergabe (min)', `<input type="number" min="0" step="any" data-tr="load" value="${tr.load ?? ''}" placeholder="0">`);
+    h += field('Schwankung (± %)', `<input type="number" min="0" max="90" step="1" data-tr="vary" value="${tr.vary ?? ''}" placeholder="0">`);
+    h += field('Fahrzeuge (0 = unbegrenzt)', `<input type="number" min="0" step="1" data-tr="vehicles" value="${+tr.vehicles || 0}">`);
+    if (+tr.vehicles > 0) h += `<label class="f"><span>Leer zurückfahren<br><span class="muted small">Fahrzeug ist erst nach der Rückfahrt wieder frei</span></span><input type="checkbox" id="trBack" ${tr.back ? 'checked' : ''} style="width:auto"></label>`;
+    h += field('Kosten je km (€)', `<input type="number" min="0" step="any" data-tr="costKm" value="${tr.costKm ?? ''}" placeholder="0">`);
+    const t = tripMinutes(tr) / minPerUnit();
+    h += `<p class="small">${M.icon} ${fmtKm(tr.meters)} · Fahrzeit <b>${t > 0 ? fmtDur(t) : '0 – bitte Entfernung angeben'}</b>${+tr.vehicles > 0 ? ` · ${tr.vehicles} Fahrzeug${tr.vehicles > 1 ? 'e' : ''}` : ''}</p>`;
+  }
+  return h;
+}
+function displaySettings() {
+  const s = model.settings, b = bg(), st = s.nodeStyle || sc().style || 'kasten';
+  let h = `<h3>Darstellung</h3><div class="seg"><button data-style="kasten" class="${st === 'kasten' ? 'on' : ''}">▭ Kästchen</button><button data-style="symbol" class="${st === 'symbol' ? 'on' : ''}">◯ Symbole</button></div>
+    <p class="muted small">„Symbole“ zeigt große Bilder statt Kästchen. Ein Arbeitsplatz zeigt dann einen Menschen oder einen Roboter.</p>`;
+  h += field('Fälle sehen aus wie', `<input id="itemIconIn" maxlength="8" value="${esc(isImg(s.itemIcon) ? '' : s.itemIcon || '')}" placeholder="automatisch">`);
+  h += `<div class="iconGrid">${ITEM_PICKS.map(e => `<button data-itemicon="${e}" class="${s.itemIcon === e ? 'on' : ''}">${e}</button>`).join('')}<button data-imgfor="item" title="Eigenes Bild">🖼</button><button data-itemicon="" title="automatisch" style="font-size:12px">Auto</button></div>`;
+  h += `<h3>Hintergrund und Entfernungen</h3>`;
+  h += field('Hintergrund', `<select id="bgType"><option value="">keiner</option><option value="osm" ${b.type === 'osm' ? 'selected' : ''}>🗺 Karte (OpenStreetMap)</option><option value="plan" ${b.type === 'plan' ? 'selected' : ''}>🖼 Eigener Lageplan (Bild)</option></select>`);
+  if (b.type === 'osm') {
+    h += `<div class="row"><input id="bgSearch" class="wide" placeholder="Ort oder Adresse suchen"><button id="bgFind">🔍 Suchen</button></div>`;
+    h += field('Breitengrad', `<input type="number" step="any" data-bg="lat" value="${b.lat}">`) + field('Längengrad', `<input type="number" step="any" data-bg="lon" value="${b.lon}">`);
+    h += field('Zoomstufe (3–19)', `<input type="number" min="3" max="19" step="1" data-bg="zoom" value="${b.zoom}">`);
+    h += `<p class="muted small">Die Karte kommt von openstreetmap.org und braucht Internet. Die Suche schickt den Suchbegriff an OpenStreetMap (Nominatim).</p>`;
+  }
+  if (b.type === 'plan') {
+    h += `<div class="row"><button data-imgfor="plan">🖼 ${b.img ? 'Anderes Bild wählen' : 'Bild wählen'}</button></div>`;
+    h += field('Bildbreite in Metern', `<input type="number" min="0" step="any" data-bg="widthM" value="${b.widthM || ''}" placeholder="z. B. 120">`);
+  }
+  if (b.type) {
+    h += field('Deckkraft', `<input type="range" min="0.1" max="1" step="0.05" data-bg="opacity" value="${b.opacity ?? (b.type === 'osm' ? 0.7 : 0.6)}">`);
+    const k = mPerPx();
+    if (k) h += `<p class="muted small">Maßstab: Abstand zweier Kästchen (190 Punkte) ≈ ${fmtKm(190 * k)}. Kästchen auf die richtigen Orte ziehen und bei der Strecke „Entfernung aus ${b.type === 'osm' ? 'der Karte' : 'dem Lageplan'}“ ankreuzen.</p>`;
+  }
+  return h;
+}
+function productsEditor() {
+  let h = `<h3>Produkte</h3><p class="muted small">Zwischen- und Endprodukte, z. B. ein Bescheid, ein Datensatz oder ein Bauteil. Ein Eingang startet mit einem Produkt,
+    ein Arbeitsplatz kann daraus ein anderes machen, und eine „＋ Zusatz-Ausgabe“ (Verbindung antippen) erzeugt weitere. Die Auswertung zählt jedes Produkt.</p>`;
+  if (products().length) h += '<table class="prods">' + products().map((p, i) => `<tr><td><input data-pi="${i}" data-pf="icon" value="${esc(p.icon || '')}" maxlength="8" style="width:3em"></td>
+    <td><input data-pi="${i}" data-pf="name" value="${esc(p.name)}"></td>
+    <td><select data-pi="${i}" data-pf="kind">${Object.entries(PRODUCT_KINDS).map(([k, v]) => `<option value="${k}" ${p.kind === k ? 'selected' : ''}>${v[1]} ${v[0]}</option>`).join('')}</select></td>
+    <td><button data-pdel="${i}" title="Produkt löschen">🗑</button></td></tr>`).join('') + '</table>';
+  return h + `<div class="row"><button id="btnProdAdd">＋ Produkt</button></div>`;
+}
+// Bild verkleinern und als Data-URL speichern (bleibt im Browser, kein Upload)
+function readImage(file, max, cb) {
+  const r = new FileReader();
+  r.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const f = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * f)); c.height = Math.max(1, Math.round(img.height * f));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      cb(c.toDataURL(max > 200 ? 'image/jpeg' : 'image/png', 0.85), c.width, c.height);
+    };
+    img.onerror = () => setHint('Das Bild konnte nicht gelesen werden', true);
+    img.src = r.result;
+  };
+  r.readAsDataURL(file);
+}
+let imgTarget = null;
+$('#fileImg').onchange = e => {
+  const f = e.target.files[0], t = imgTarget; e.target.value = ''; if (!f || !t) return;
+  readImage(f, t.kind === 'plan' ? 2400 : 96, (url, w, h) => {
+    if (t.kind === 'plan') { model.settings.bg = { ...bg(), type: 'plan', img: url, w, h, widthM: bg().widthM || 100 }; bgKey = ''; changed(); fitView(); }
+    else if (t.kind === 'item') { model.settings.itemIcon = url; cosmetic(); }
+    else if (t.kind === 'obj') { const o = byId(t.id); if (o) { o.icon = url; cosmetic(); } }
+    else if (t.kind === 'part') updateDef(c => { c.icons = { ...(c.icons || {}), [t.part]: url }; });
+  });
+};
+function bindDisplay(side) {
+  side.querySelectorAll('[data-imgfor]').forEach(b => b.onclick = () => {
+    imgTarget = b.dataset.imgfor === 'obj' ? { kind: 'obj', id: sel && sel.id } : { kind: b.dataset.imgfor }; $('#fileImg').click();
+  });
+  side.querySelectorAll('[data-scimg]').forEach(b => b.onclick = () => { imgTarget = { kind: 'part', part: b.dataset.scimg }; $('#fileImg').click(); });
+  side.querySelectorAll('[data-style]').forEach(b => b.onclick = () => { model.settings.nodeStyle = b.dataset.style; cosmetic(); fitView(); });
+  const ii = $('#itemIconIn'); if (ii) ii.onchange = () => { model.settings.itemIcon = ii.value.trim() || undefined; cosmetic(); };
+  side.querySelectorAll('[data-itemicon]').forEach(b => b.onclick = () => { model.settings.itemIcon = b.dataset.itemicon || undefined; cosmetic(); });
+  const bt = $('#bgType');
+  if (bt) bt.onchange = () => {
+    const v = bt.value, b = bg(); bgKey = '';
+    if (!v) model.settings.bg = { ...b, type: '' };
+    else if (v === 'osm') {
+      // Karte so legen, dass der sichtbare Ausschnitt auf dem Kartenmittelpunkt liegt
+      const r = svg.getBoundingClientRect();
+      model.settings.bg = { opacity: 0.7, lat: 51.1657, lon: 10.4515, zoom: 15, ...b, type: 'osm',
+        ox: b.ox ?? Math.round((r.width / 2 - view.x) / view.k), oy: b.oy ?? Math.round((r.height / 2 - view.y) / view.k) };
+    } else { model.settings.bg = { opacity: 0.6, widthM: 100, ...b, type: 'plan' }; if (!b.img) { imgTarget = { kind: 'plan' }; $('#fileImg').click(); } }
+    changed();
+  };
+  side.querySelectorAll('[data-bg]').forEach(inp => {
+    const set = () => { model.settings.bg = { ...bg(), [inp.dataset.bg]: +inp.value }; bgKey = ''; };
+    if (inp.type === 'range') { inp.oninput = () => { set(); renderBg(); }; inp.onchange = () => { set(); save(); }; }
+    else inp.onchange = () => { set(); changed(); };
+  });
+  const find = $('#bgFind');
+  if (find) find.onclick = async () => {
+    const q = $('#bgSearch').value.trim(); if (!q) return;
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(q), { headers: { 'Accept-Language': 'de' } });
+      const j = await r.json();
+      if (!j.length) { setHint(`„${q}“ nicht gefunden`, true); return; }
+      const rr = svg.getBoundingClientRect();
+      model.settings.bg = { ...bg(), lat: +(+j[0].lat).toFixed(6), lon: +(+j[0].lon).toFixed(6),
+        ox: Math.round((rr.width / 2 - view.x) / view.k), oy: Math.round((rr.height / 2 - view.y) / view.k) };
+      bgKey = ''; changed(); setHint(`Karte auf ${String(j[0].display_name || q).split(',').slice(0, 2).join(',')} gesetzt`, true);
+    } catch { setHint('Suche nicht möglich (keine Internetverbindung?)', true); }
+  };
+  // Produkte
+  const add = $('#btnProdAdd');
+  if (add) add.onclick = () => {
+    const ps = model.settings.products = [...products()];
+    ps.push({ id: 'p' + Math.random().toString(36).slice(2, 7), name: `Produkt ${ps.length + 1}`, kind: 'dokument', icon: PRODUCT_KINDS.dokument[1] });
+    cosmetic();
+  };
+  side.querySelectorAll('[data-pf]').forEach(inp => inp.onchange = () => {
+    const p = products()[+inp.dataset.pi]; if (!p) return;
+    const f = inp.dataset.pf, v = inp.value.trim();
+    if (f === 'kind' && (!p.icon || p.icon === (PRODUCT_KINDS[p.kind] || [])[1])) p.icon = PRODUCT_KINDS[v][1];
+    if (f !== 'name' || v) p[f] = v;
+    changed();
+  });
+  side.querySelectorAll('[data-pdel]').forEach(b => b.onclick = () => {
+    const p = products()[+b.dataset.pdel]; if (!p) return;
+    model.settings.products = products().filter(x => x !== p);
+    for (const o of model.objects) if (o.product === p.id) delete o.product;
+    for (const l of model.links) if (l.product === p.id) delete l.product;
+    changed();
+  });
+  // Verbindung: Art, Zusatz-Ausgabe, Strecke
+  const L_ = sel && sel.kind === 'link' ? model.links[sel.idx] : null;
+  if (!L_) return;
+  side.querySelectorAll('[data-lkind]').forEach(b => b.onclick = () => { if (b.dataset.lkind === 'copy') L_.copy = true; else { delete L_.copy; delete L_.product; delete L_.qty; } changed(); });
+  const lp = $('#lProd'); if (lp) lp.onchange = () => { L_.product = lp.value || undefined; changed(); };
+  const lq = $('#lQty'); if (lq) lq.onchange = () => { L_.qty = Math.max(1, Math.round(+lq.value || 1)); changed(); };
+  const tm = $('#trMode');
+  if (tm) tm.onchange = () => {
+    if (!tm.value) delete L_.transport;
+    else L_.transport = { meters: 1000, ...(L_.transport || {}), mode: tm.value, ...(L_.transport ? {} : { auto: !!mPerPx() }) };
+    changed();
+  };
+  const ta = $('#trAuto'); if (ta) ta.onchange = () => { L_.transport.auto = ta.checked; changed(); };
+  const tb = $('#trBack'); if (tb) tb.onchange = () => { L_.transport.back = tb.checked; changed(); };
+  side.querySelectorAll('[data-tr]').forEach(inp => inp.onchange = () => {
+    const k = inp.dataset.tr;
+    if (inp.value === '' && k !== 'meters') delete L_.transport[k]; else L_.transport[k] = Math.max(0, +inp.value || 0);
+    changed();
+  });
 }
 
 // ---------- Diagramm: Vorrat im Zeitverlauf ----------
@@ -2103,7 +2470,7 @@ function startSim() {
   lastTrials = null; liveSwapped = false;
   sim = new Simulation(model, simOpts({
     record: true,
-    onMove: (from, to) => { if (playing && moving.length < 150) moving.push({ from, to, start: performance.now() }); },
+    onMove: (from, to, item) => { if (playing && moving.length < 150) moving.push({ from, to, start: performance.now(), icon: itemIcon(item) }); },
   }));
   return true;
 }

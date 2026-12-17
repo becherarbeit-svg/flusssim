@@ -6,7 +6,7 @@
 
   const BASES = ['behoerde', 'allgemein', 'fertigung'];
   // Bausteine mit eigenem Symbol und eigener Farbe
-  const PARTS = ['source', 'queue', 'mensch', 'bot', 'extern', 'clearing', 'sink'];
+  const PARTS = ['source', 'queue', 'mensch', 'bot', 'extern', 'clearing', 'sink', 'item'];   // item = Bild der Fälle
   const QUEUE_PREFIX = { behoerde: 'Korb', fertigung: 'Puffer', allgemein: 'Warteschlange' };
   const DAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   const WEEK = 7 * 1440;
@@ -37,11 +37,14 @@
     if (Object.keys(costs).length) out.costs = costs;
     const icons = {}, colors = {};
     for (const k of PARTS) {
-      const ic = str(d.icons && d.icons[k], 24); if (ic) icons[k] = ic;
+      const raw = d.icons && d.icons[k];
+      const ic = typeof raw === 'string' && /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(raw) && raw.length < 200000 ? raw : str(raw, 24);
+      if (ic) icons[k] = ic;
       if (d.colors && isColor(d.colors[k])) colors[k] = d.colors[k].toLowerCase();
     }
     if (Object.keys(icons).length) out.icons = icons;
     if (Object.keys(colors).length) out.colors = colors;
+    if (d.style === 'symbol' || d.style === 'kasten') out.style = d.style;
     return out;
   }
 
@@ -53,23 +56,31 @@
     grafik: 'behoerde',
     begriffe: { fall: 'Antrag', faelle: 'Anträge', eingang: 'Antragseingang', warteschlange: 'Korb', arbeitsplatz: 'Sachbearbeitung',
       ausgang: 'Erledigt', mensch: 'Sachbearbeitung', bot: 'Bot / KI', wartezeit: 'Wartezeit' },
-    symbole: { eingang: '📨', warteschlange: '🗂️', mensch: '👤', bot: '🤖', wartezeit: '⏳', klaerung: '🔎', ausgang: '✅' },
+    darstellung: 'kaestchen',
+    symbole: { eingang: '📨', warteschlange: '🗂️', mensch: '👤', bot: '🤖', wartezeit: '⏳', klaerung: '🔎', ausgang: '✅', fall: '📄' },
+    produkte: [
+      { id: 'antrag', name: 'Antrag', art: 'dokument', symbol: '📄' },
+      { id: 'bescheid', name: 'Zulassungsbescheid', art: 'bescheid', symbol: '📜' },
+      { id: 'datensatz', name: 'Fahrzeugdatensatz', art: 'daten', symbol: '💾' },
+    ],
     zeiteinheit: 'Minuten',
     dienstzeiten: { von: '07:30', bis: '15:30', tage: ['Mo', 'Di', 'Mi', 'Do', 'Fr'] },
     kosten: { mensch_je_stunde: 60, bot_je_monat: 900, bot_je_fall: 0.25 },
     schritte: [
-      { id: 'e1', typ: 'eingang', name: 'Anträge', abstand: 6 },
+      { id: 'e1', typ: 'eingang', name: 'Anträge', abstand: 6, produkt: 'antrag' },
       { id: 's1', typ: 'arbeitsplatz', name: 'Unterlagen prüfen', besetzung: 'mensch', anzahl: 2, dauer: { min: 4, typisch: 8, max: 15 }, bot_schneller_prozent: 80, bot_fehlerquote: 5 },
       { id: 'w1', typ: 'arbeitsplatz', name: 'Rückfrage beim Halter', besetzung: 'wartezeit', dauer: { typisch: 2880 } },
-      { id: 's2', typ: 'arbeitsplatz', name: 'Bescheid erstellen', besetzung: 'mensch', anzahl: 1, dauer: { min: 3, typisch: 5, max: 9 } },
+      { id: 's2', typ: 'arbeitsplatz', name: 'Bescheid erstellen', besetzung: 'mensch', anzahl: 1, dauer: { min: 3, typisch: 5, max: 9 }, ergebnis: 'bescheid' },
       { id: 'a1', typ: 'ausgang', name: 'Zugelassen' },
+      { id: 'a2', typ: 'ausgang', name: 'Fahrzeugregister' },
     ],
     verbindungen: [
       { von: 'e1', nach: 's1' },
       { von: 's1', nach: 's2', anteil: 85, beschriftung: 'vollständig' },
       { von: 's1', nach: 'w1', anteil: 15, beschriftung: 'unvollständig' },
       { von: 'w1', nach: 's1' },
-      { von: 's2', nach: 'a1' },
+      { von: 's2', nach: 'a1', strecke: { mittel: 'post', meter: 2000 } },
+      { von: 's2', nach: 'a2', zusatz: true, produkt: 'datensatz', menge: 1 },
     ],
   };
 
@@ -97,7 +108,11 @@ Regeln:
 - Bei Verzweigungen gibst du bei jeder ausgehenden Verbindung den "anteil" in Prozent an. Die Anteile eines Schritts ergeben zusammen 100.
 - "grafik" ist "behoerde" (Akten und Körbe), "fertigung" oder "allgemein".
 - Setze "dienstzeiten" auf null, wenn rund um die Uhr gearbeitet wird.
-- Wähle für "begriffe" und "symbole" (je ein Emoji) Wörter und Bilder, die zur Beschreibung passen.
+- Wähle für "begriffe" und "symbole" (je ein Emoji) Wörter und Bilder, die zur Beschreibung passen. "fall" ist das Bild für die Fälle, die durch den Ablauf wandern.
+- "darstellung": "symbole" zeigt große Bilder statt Kästchen, "kaestchen" die normale Ansicht.
+- "produkte" sind Zwischen- und Endprodukte (Art: "physisch", "daten", "dokument", "bescheid", "person", "geld" oder "sonst"). Ein Eingang startet mit "produkt", ein Arbeitsplatz macht mit "ergebnis" ein anderes Produkt daraus. Lass "produkte" leer, wenn sie keine Rolle spielen.
+- Eine Verbindung mit "zusatz": true erzeugt bei jedem Abschluss des Schritts zusätzlich ein neues Objekt ("produkt", "menge"), z. B. einen Datensatz oder eine Kopie. Der Fall selbst geht über die normalen Verbindungen weiter. Zusatz-Verbindungen zählen nicht zu den Anteilen.
+- "strecke" bei einer Verbindung bedeutet, dass ein Weg zurückgelegt wird: "mittel" ist "fuss", "rad", "auto", "lkw", "stapler", "foerderband", "post", "daten" oder "sonst", "meter" die Entfernung, optional "kmh", "fahrzeuge" (Anzahl, 0 = unbegrenzt) und "rueckfahrt": true. Ohne Weg lässt du "strecke" weg.
 - Wenn Angaben fehlen, schätze realistische Werte. Halte den Ablauf übersichtlich (höchstens etwa 15 Schritte).`;
   }
 
@@ -122,7 +137,10 @@ Regeln:
     arbeitsplatz: 'activity', schritt: 'activity', aufgabe: 'activity', taetigkeit: 'activity', tätigkeit: 'activity', ausgang: 'sink', ende: 'sink', ziel: 'sink' };
   const WORKERS = { mensch: 'mensch', person: 'mensch', manuell: 'mensch', bot: 'bot', ki: 'bot', system: 'bot', automat: 'bot', roboter: 'bot',
     wartezeit: 'extern', warten: 'extern', extern: 'extern' };
-  const SYMBOL_KEYS = { eingang: 'source', warteschlange: 'queue', mensch: 'mensch', bot: 'bot', wartezeit: 'extern', klaerung: 'clearing', klärung: 'clearing', ausgang: 'sink' };
+  const SYMBOL_KEYS = { eingang: 'source', warteschlange: 'queue', mensch: 'mensch', bot: 'bot', wartezeit: 'extern', klaerung: 'clearing', klärung: 'clearing', ausgang: 'sink', fall: 'item' };
+  const KIND_ICON = { physisch: '📦', daten: '💾', dokument: '📄', bescheid: '📜', person: '🧑', geld: '💶', sonst: '🔹' };
+  const MODE_KEYS = { fuss: 'fuss', fuß: 'fuss', zu_fuss: 'fuss', rad: 'rad', fahrrad: 'rad', auto: 'auto', pkw: 'auto', lkw: 'lkw', stapler: 'stapler',
+    gabelstapler: 'stapler', foerderband: 'band', förderband: 'band', band: 'band', post: 'post', kurier: 'post', daten: 'daten', sonst: 'sonst' };
   const hhmmToMin = (v, d) => {
     const m = String(v == null ? '' : v).match(/^(\d{1,2})(?::(\d{2}))?/);
     return m ? Math.min(1440, +m[1] * 60 + (+m[2] || 0)) : d;
@@ -155,7 +173,16 @@ Regeln:
       item: t.fall, items: t.faelle || t.fälle,
       costs: j.kosten ? { costHour: j.kosten.mensch_je_stunde, botMonth: j.kosten.bot_je_monat, botCase: j.kosten.bot_je_fall } : undefined,
       icons: Object.fromEntries(Object.entries(j.symbole || {}).map(([k, v]) => [SYMBOL_KEYS[key(k)], v]).filter(([k]) => k)),
+      style: /symbol/.test(key(j.darstellung)) ? 'symbol' : undefined,
     });
+    // Produkte
+    const products = [], prodIds = new Set();
+    for (const p of Array.isArray(j.produkte) ? j.produkte : []) {
+      const id = str(p && (p.id || p.name), 40); if (!id || prodIds.has(id)) continue;
+      const kind = KIND_ICON[key(p.art)] ? key(p.art) : 'sonst';
+      prodIds.add(id); products.push({ id, name: str(p.name, 60) || id, kind, icon: str(p.symbol, 8) || KIND_ICON[kind] });
+    }
+    const prodOf = (v, name) => { const id = str(v, 40); if (!id) return undefined; if (prodIds.has(id)) return id; warn(`„${name}“: Produkt „${id}“ ist nicht unter „produkte“ angelegt – ignoriert.`); return undefined; };
 
     // Einstellungen: Dienstzeiten → Kalender
     const dz = j.dienstzeiten;
@@ -167,9 +194,10 @@ Regeln:
       calendar = { on: true, workStart: ws, workEnd: we > ws ? we : Math.min(1440, ws + 480), workDays: workDays.some(Boolean) ? workDays : [1, 1, 1, 1, 1, 0, 0] };
     }
     const unit = calendar.on ? 'Minuten' : (['Minuten', 'Stunden', 'Sekunden', 'Tage'].includes(j.zeiteinheit) ? j.zeiteinheit : 'Minuten');
-    const settings = calendar.on
+    const settingsBase = calendar.on
       ? { duration: 4 * WEEK, warmup: WEEK, unit, seed: 1, trials: 20, dayLength: 0, calendar }
       : { duration: numOr(j.laufzeit, base === 'fertigung' ? 2400 : 2400, 1), warmup: 0, unit, seed: 1, trials: 10, dayLength: 0, calendar };
+    const settings = products.length ? { ...settingsBase, products } : settingsBase;
     const profile = calendar.on ? {
       hours: Array.from({ length: 24 }, (_, h) => (h * 60 + 30 > calendar.workStart && h * 60 + 30 < calendar.workEnd ? 100 : 0)),
       days: calendar.workDays.map(x => (x ? 100 : 0)),
@@ -193,6 +221,7 @@ Regeln:
         if (a == null) needsVolume = true;
         o.dist = { type: 'exp', a: a ?? 30 };
         if (profile) o.profile = { hours: [...profile.hours], days: [...profile.days] };
+        const pr = prodOf(s.produkt, name); if (pr) o.product = pr;
       }
       if (type === 'queue') o.capacity = Math.round(numOr(s.kapazitaet ?? s.kapazität, 0, 0));
       if (type === 'activity') {
@@ -204,6 +233,7 @@ Regeln:
         o.efficiency = Math.round(numOr(s.bot_schneller_prozent, 80, 0, 95));
         const er = numOr(s.bot_fehlerquote, 0, 0, 100); if (er) o.errorRate = er;
         const ch = numOr(s.kosten_je_stunde, null, 0); if (ch != null) o.costHour = ch;
+        const pr = prodOf(s.ergebnis, name); if (pr) o.product = pr;
       }
       objects.push(o);
       const id = str(s.id, 60);
@@ -220,19 +250,33 @@ Regeln:
       if (a.type === 'sink') { warn(`„${a.name}“ ist ein Ausgang und kann nicht weiterleiten – Verbindung übersprungen.`); continue; }
       const l = { from: a.id, to: b.id, weight: numOr(v.anteil, null, 0, 100) };
       const lb = str(v.beschriftung, 40); if (lb) l.label = lb;
+      if (v.zusatz === true) {
+        if (a.type !== 'activity') { warn(`Zusatz-Ausgabe von „${a.name}“: nur an Arbeitsplätzen möglich – übersprungen.`); continue; }
+        Object.assign(l, { copy: true, weight: 100, qty: Math.round(numOr(v.menge, 1, 1, 100)) });
+        const pr = prodOf(v.produkt, a.name); if (pr) l.product = pr;
+      }
+      const st = v.strecke;
+      if (st && typeof st === 'object') {
+        const mode = MODE_KEYS[key(st.mittel).replace(/\s+/g, '_')] || 'sonst';
+        const tr = { mode, meters: Math.round(numOr(st.meter ?? (st.km != null ? numOr(st.km, 0) * 1000 : null), 0, 0)) };
+        const kmh = numOr(st.kmh, null, 0.01); if (kmh != null) tr.kmh = kmh;
+        const veh = Math.round(numOr(st.fahrzeuge, 0, 0, 1000)); if (veh) tr.vehicles = veh;
+        if (st.rueckfahrt === true || st.rückfahrt === true) tr.back = true;
+        if (tr.meters > 0) l.transport = tr; else warn(`Strecke ${a.name} → ${b.name}: keine Entfernung angegeben – ohne Strecke übernommen.`);
+      }
       links.push(l);
     }
     // Schritte ohne Weiterleitung enden im (ggf. neuen) Ausgang
     let sink = objects.find(o => o.type === 'sink');
     for (const o of objects) {
-      if (o.type === 'sink' || links.some(l => l.from === o.id)) continue;
+      if (o.type === 'sink' || links.some(l => l.from === o.id && !l.copy)) continue;
       if (!sink) { sink = { id: oid(), type: 'sink', name: def.names?.sink || 'Ende', x: 0, y: 0, routing: 'erste' }; objects.push(sink); warn('Es gab keinen Ausgang – „Ende“ ergänzt.'); }
       links.push({ from: o.id, to: sink.id, weight: null });
       warn(`„${o.name}“ hatte keine Weiterleitung und führt jetzt zum Ausgang „${sink.name}“.`);
     }
     // Anteile: bei mehreren Wegen prozentual, fehlende gleichmäßig verteilen und auf 100 bringen
     for (const o of objects) {
-      const ls = links.filter(l => l.from === o.id);
+      const ls = links.filter(l => l.from === o.id && !l.copy);
       if (ls.length <= 1) { ls.forEach(l => { l.weight = 100; }); continue; }
       o.routing = 'prozent';
       const given = ls.filter(l => l.weight != null), sum = given.reduce((x, l) => x + l.weight, 0), miss = ls.length - given.length;

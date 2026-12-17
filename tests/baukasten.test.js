@@ -79,8 +79,37 @@ test('Beispiel-Beschreibung wird zu einem lauffähigen Modell mit Körben und Cl
   // alle Objekte haben eine Position, keine überlappt
   const pos = new Set(m.objects.map(o => o.x + ',' + o.y));
   assert.equal(pos.size, m.objects.length);
+  // Produkte, Zusatz-Ausgabe und Strecke
+  assert.deepEqual(m.settings.products.map(p => p.id), ['antrag', 'bescheid', 'datensatz']);
+  assert.equal(src.product, 'antrag');
+  assert.equal(byName(m, 'Bescheid erstellen').product, 'bescheid');
+  const copy = m.links.find(l => l.copy);
+  assert.equal(copy.product, 'datensatz');
+  assert.equal(copy.to, byName(m, 'Fahrzeugregister').id);
+  assert.deepEqual(m.links.find(l => l.transport).transport, { mode: 'post', meters: 2000 });
+  assert.equal(r.def.icons.item, '📄');
   const res = run(m);
   assert.ok(res.overall['Durchsatz gesamt'] > 100, 'Fälle kommen durch');
+  assert.ok(res.products.bescheid.count > 100 && res.products.datensatz.count >= res.products.bescheid.count);
+});
+
+test('Darstellung, unbekannte Produkte und Strecken ohne Entfernung', () => {
+  const r = B.fromDescription({ darstellung: 'Symbole', produkte: [{ id: 'x', name: 'Teil', art: 'physisch' }, { id: 'x' }],
+    schritte: [{ id: 'e', typ: 'eingang', abstand: 5, produkt: 'gibtsnicht' }, { id: 's', typ: 'arbeitsplatz', name: 'S', dauer: 3, ergebnis: 'x' },
+      { id: 'a', typ: 'ausgang', name: 'A' }],
+    verbindungen: [{ von: 'e', nach: 's', zusatz: true }, { von: 'e', nach: 's' }, { von: 's', nach: 'a', strecke: { mittel: 'Förderband' } }] });
+  assert.equal(r.def.style, 'symbol');
+  assert.deepEqual(r.model.settings.products, [{ id: 'x', name: 'Teil', kind: 'physisch', icon: '📦' }]);
+  assert.ok(!r.model.links.some(l => l.copy || l.transport));
+  const w = r.warnings.join('\n');
+  assert.match(w, /gibtsnicht/);
+  assert.match(w, /nur an Arbeitsplätzen/);
+  assert.match(w, /keine Entfernung/);
+  const r2 = B.fromDescription({ schritte: [{ id: 'e', typ: 'eingang' }, { id: 'a', typ: 'ausgang' }],
+    verbindungen: [{ von: 'e', nach: 'a', strecke: { mittel: 'Förderband', meter: 30 } }] });
+  assert.equal(r2.model.links[0].transport.mode, 'band');
+  assert.equal(B.sanitizeDef({ style: 'symbol', icons: { item: 'data:image/png;base64,AAAA', bot: 'data:text/html;base64,AAAA' } }).icons.item, 'data:image/png;base64,AAAA');
+  assert.ok(!B.sanitizeDef({ icons: { bot: 'data:text/html;base64,AAAA' } }).icons.bot.startsWith('data:image'), 'nur Bilder als Data-URL');
 });
 
 test('Lückenhafte Beschreibung: fehlende Anteile, Ausgang, Dauer und unbekannte Angaben', () => {

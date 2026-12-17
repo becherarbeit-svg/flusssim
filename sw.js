@@ -1,6 +1,6 @@
 // Offline-Cache für Flowtomation: erst Netz (für Updates), sonst gespeicherte Version
-const CACHE = 'flowtomation-v2';
-const FILES = ['./', 'index.html', 'engine.js?v=1.2', 'scenarios.js?v=1.2', 'importer.js?v=1.2', 'baukasten.js?v=1.2', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
+const CACHE = 'flowtomation-v3';
+const FILES = ['./', 'index.html', 'engine.js?v=1.3', 'scenarios.js?v=1.3', 'importer.js?v=1.3', 'baukasten.js?v=1.3', 'manifest.json', 'icon.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))); });
 self.addEventListener('activate', e => e.waitUntil(
