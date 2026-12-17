@@ -1,4 +1,4 @@
-# Flowtomation 1.2 – Prozesssimulation im Browser
+# Flowtomation 1.3 – Prozesssimulation im Browser
 
 Flowtomation simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
 
@@ -24,11 +24,23 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 | Pfeile beschriften | Pfeil antippen und „Beschriftung“ eintragen |
 | ein eigenes Szenario anlegen | ✨ Neues Szenario: selbst bauen, aus BPMN übernehmen oder aus einer Beschreibung von einer KI erstellen lassen |
 | eigene Begriffe, Symbole und Farben | im eigenen Szenario „⚙ Szenario bearbeiten“; in den fertigen Szenarien Hintergrund antippen und unter „Begriffe“ eintragen |
+| große Symbole statt Kästchen | Hintergrund antippen, unter „Darstellung“ auf „◯ Symbole“ stellen. Ein Arbeitsplatz zeigt dann einen Menschen oder einen Roboter. |
+| eigenes Bild für die Fälle | Hintergrund antippen, „Fälle sehen aus wie“: Emoji wählen oder eigenes Bild hochladen |
+| Wege zwischen Schritten (Auto, Förderband …) | Pfeil antippen, unter „Strecke“ Verkehrsmittel, Entfernung, Fahrzeuge und Kosten je km eintragen |
+| Karte oder Lageplan hinterlegen | Hintergrund antippen, „Hintergrund und Entfernungen“: Karte (OpenStreetMap) mit Ortssuche oder eigenes Bild mit Bildbreite in Metern |
+| Zwischen- und Endprodukte | Hintergrund antippen, „Produkte“ anlegen; am Eingang „Startet als“, am Arbeitsplatz „Ergebnis dieses Schritts“, am Pfeil „＋ Zusatz-Ausgabe“ |
 | Dienstzeiten und Aufkommen einstellen | „Kalender & Dienstzeiten“ in der Übersicht, das Aufkommensprofil am Eingang |
 | Fehler von Bots abbilden | Bot antippen und die Fehlerquote einstellen. Die Klärfälle gehen ins Clearing. |
 | Modell sichern oder teilen | Datei, dann Exportieren oder Importieren (JSON, inklusive Varianten) |
 
-## Eigene Szenarien (neu in 1.2)
+## Darstellung, Strecken und Produkte (neu in 1.3)
+
+- **Symbole statt Kästchen:** Jedes Objekt wird als großes Symbol mit dem Namen darunter gezeigt. Wird ein Arbeitsplatz mit „⇄“ getauscht, wechselt das Bild vom Menschen zum Roboter. Im eigenen Szenario lässt sich der Stil fest einstellen, und für jeden Baustein und für die Fälle kann ein eigenes Bild hochgeladen werden.
+- **Strecken:** Jede Verbindung kann ein Weg sein (zu Fuß, Fahrrad, Auto, LKW, Gabelstapler, Förderband, Post/Kurier, Datenleitung). Aus Entfernung und Geschwindigkeit ergibt sich die Fahrzeit. Mit begrenzten Fahrzeugen und Rückfahrt wird der Transport selbst zum möglichen Engpass. Kosten je km gehen in die Kosten ein. In der Animation fahren die Fahrzeuge über die Pfeile.
+- **Karte und Lageplan:** Als Hintergrund dient eine OpenStreetMap-Karte (mit Ortssuche) oder ein eigenes Bild, z. B. ein Hallenplan. Ist bei einer Strecke „Entfernung aus der Karte“ angekreuzt, misst Flowtomation die Entfernung aus der Lage der Objekte (Luftlinie mal Umwegfaktor).
+- **Produkte:** Zwischen- und Endprodukte (physisch, Daten, Dokument, Bescheid, Person, Geld …) mit eigenem Symbol. Ein Eingang startet mit einem Produkt, ein Arbeitsplatz macht ein anderes daraus, und eine „Zusatz-Ausgabe“ erzeugt bei jedem Abschluss weitere Objekte, z. B. einen Datensatz fürs Register. Die Auswertung zählt jedes Produkt mit Durchlaufzeit. Die Fälle zeigen in Stapeln und Animation das Symbol ihres Produkts.
+
+## Eigene Szenarien (seit 1.2)
 
 Neben Behörde, Fertigung und Allgemein lassen sich beliebig viele eigene Szenarien anlegen, über **✨ Neues Szenario** oder in der Szenario-Auswahl über „＋ Neues Szenario …“. Ein eigenes Szenario hat:
 
@@ -88,6 +100,7 @@ Alle Dateien liegen im Hauptverzeichnis, Bei jedem Push auf `main` kopiert ein W
 - **Tests:**
   - `node --test tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
   - `node --test tests/importer.test.js` prüft den Import mit Beispieldateien in `tests/fixtures/`.
+  - `node --test tests/strecken.test.js` prüft Strecken (Fahrzeit, Fahrzeuge, Rückfahrt, Kosten) sowie Produkte und Zusatz-Ausgaben.
   - `node --test tests/baukasten.test.js` prüft den Szenario-Baukasten: Bereinigung, Prompt, KI-Antworten mit Lücken und Fehlern.
   - `node tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
   - `node tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.

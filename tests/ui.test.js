@@ -24,6 +24,7 @@ async function newPage(browser, opts = {}) {
   return page;
 }
 const pillOf = id => `g.node[data-id="${id}"] g.pill`;
+const nodeSel = id => `g.node[data-id="${id}"] .body`;
 const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
 
 (async () => {
@@ -605,7 +606,8 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.click('#bkCreate'); await p.waitForTimeout(300);
   check((await scOpts2()).includes('Szenario: Kfz-Zulassung'), 'Szenario aus der KI-Antwort angelegt');
   check((await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim()))).join('|') === '＋ Antragseingang|＋ Korb|＋ Sachbearbeitung|＋ Erledigt', 'Begriffe aus der Antwort übernommen');
-  check(await p.$$eval('#nodes > g.node', n => n.length) === 9, 'Modell mit Körben und Clearing (9 Bausteine)');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 10, 'Modell mit Körben, Clearing und Register (10 Bausteine)');
+  check(await p.$$eval('path.link.copy', l => l.length) === 1 && await p.$$eval('path.link.tr-post', l => l.length) === 1, 'Zusatz-Ausgabe und Strecke aus der Beschreibung');
   check(await p.evaluate(() => validate(model).length === 0 && calOn()), 'Modell ist gültig, Dienstzeiten als Kalender');
   check(await p.isVisible('#scLabel'), 'Danach öffnet der Szenario-Editor');
   await p.click('#btnBack'); await p.click('#btnFast'); await p.waitForTimeout(500);
@@ -631,6 +633,109 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.click('#scDelete'); await p.waitForTimeout(200);
   check(await p.$eval('#scenario', s => s.value) === 'behoerde', 'Szenario löschen kehrt zur Behörde zurück');
   check(p.errors.length === 0, 'keine Fehler in der Konsole (Beschreibung)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('Darstellung: Symbole, Bilder der Fälle');
+  p = await newPage(browser);
+  await p.mouse.click(700, 760); await p.waitForTimeout(80);
+  check(await p.isVisible('[data-style="symbol"]'), 'Übersicht bietet Kästchen oder Symbole');
+  await p.click('[data-style="symbol"]'); await p.waitForTimeout(150);
+  check(await p.$$eval('#nodes circle.body', c => c.length) >= 8 && await p.$$eval('#nodes rect.body', r => r.length) === 5, 'Symbol-Stil: Kreise, Körbe als Quadrate');
+  check(await p.$$eval('g.pill.swap', g => g.length) === 4 && !(await p.$eval('#nodes', n => n.textContent.includes('⇄ Bot'))), 'Tausch-Knopf ohne Text „Bot“');
+  check(await p.$$eval('g.node[data-id="b5"] circle[stroke-dasharray]', c => c.length) === 0, 'Vorher Mensch');
+  await p.click('g.node[data-id="b5"] g.pill'); await p.waitForTimeout(100);
+  check(await p.$$eval('g.node[data-id="b5"] rect[x="4"][y="8"]', r => r.length) === 1, 'Nach dem Tausch zeigt das Symbol einen Roboter');
+  await p.mouse.click(700, 760); await p.waitForTimeout(80);
+  await p.click('[data-itemicon="✉️"]'); await p.waitForTimeout(80);
+  await p.click('#btnFast'); await p.waitForTimeout(500);
+  check(await p.$$eval('g.pile text', t => t.some(x => x.textContent === '✉️')), 'Stapel zeigen das gewählte Bild der Fälle');
+  // eigenes Bild als Symbol eines Objekts
+  const png = path.join(os.tmpdir(), 'flowtomation-bild.png');
+  fs.writeFileSync(png, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR42mP8z8DwnwEIGBkZGRgYGAAt+gT/mNwbswAAAABJRU5ErkJggg==', 'base64'));
+  await p.click(nodeSel('b1')); await p.waitForTimeout(80);
+  await p.click('details.look summary'); await p.click('[data-imgfor="obj"]');
+  await p.setInputFiles('#fileImg', png); await p.waitForTimeout(400);
+  check(await p.$eval('g.node[data-id="b1"]', g => !!g.querySelector('image')), 'Eigenes Bild als Symbol eines Objekts');
+  await p.screenshot({ path: SHOTS + '/30-symbole.png' });
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Darstellung)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('Produkte und Zusatz-Ausgaben');
+  p = await newPage(browser);
+  await p.mouse.click(700, 760); await p.waitForTimeout(80);
+  await p.click('#btnProdAdd'); await p.waitForTimeout(80);
+  await p.click('#btnProdAdd'); await p.waitForTimeout(80);
+  check(await p.$$eval('table.prods tr', r => r.length) === 2, 'Zwei Produkte angelegt');
+  await p.fill('[data-pi="0"][data-pf="name"]', 'Antrag'); await p.press('[data-pi="0"][data-pf="name"]', 'Tab'); await p.waitForTimeout(80);
+  await p.fill('[data-pi="1"][data-pf="name"]', 'E-Akte'); await p.press('[data-pi="1"][data-pf="name"]', 'Tab'); await p.waitForTimeout(80);
+  await p.selectOption('[data-pi="1"][data-pf="kind"]', 'daten'); await p.waitForTimeout(80);
+  check(await p.inputValue('[data-pi="1"][data-pf="icon"]') === '💾', 'Art „Daten“ setzt das Symbol 💾');
+  const [p1, p2] = await p.evaluate(() => model.settings.products.map(x => x.id));
+  await p.click(nodeSel('b1')); await p.waitForTimeout(80);
+  await p.selectOption('#side select[data-k="product"]', p1); await p.waitForTimeout(80);
+  check(await p.evaluate(id => byId('b1').product === id, p1), 'Eingang startet als Produkt „Antrag“');
+  // Zusatz-Ausgabe: Scannen erzeugt eine E-Akte, die in ein eigenes Archiv geht
+  await p.evaluate(() => { model.objects.push({ id: 'arch', type: 'sink', name: 'E-Akten-Archiv', x: 400, y: 0, routing: 'erste' }); model.links.push({ from: 'b3', to: 'arch', weight: 100 }); changed(); });
+  await p.evaluate(() => { sel = { kind: 'link', idx: model.links.length - 1 }; render(); renderSide(); });
+  await p.click('[data-lkind="copy"]'); await p.waitForTimeout(80);
+  await p.selectOption('#lProd', p2); await p.waitForTimeout(80);
+  check(await p.evaluate(() => { const l = model.links[model.links.length - 1]; return l.copy && !!l.product; }), 'Verbindung als Zusatz-Ausgabe mit Produkt');
+  check(await p.$$eval('path.link.copy', l => l.length) === 1 && (await p.textContent('#links')).includes('＋ 💾 E-Akte'), 'Zusatz-Ausgabe gestrichelt mit Produkt beschriftet');
+  check(await p.evaluate(() => validate(model).length) === 0, 'Modell bleibt gültig');
+  await p.click('#btnFast'); await p.waitForTimeout(600);
+  await p.mouse.click(700, 760); await p.waitForTimeout(150);
+  const sideP = await p.textContent('#side');
+  check(sideP.includes('Produkte') && sideP.includes('E-Akte') && sideP.includes('Nebenprodukt'), 'Auswertung zeigt die Produkte');
+  check(await p.$eval('g.node[data-id="arch"]', g => g.textContent.includes('💾')), 'Archiv zählt E-Akten');
+  await p.screenshot({ path: SHOTS + '/31-produkte.png' });
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Produkte)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
+  console.log('Strecken, Karte und Lageplan');
+  p = await newPage(browser);
+  let tiles = 0, search = ''; // eslint-disable-line
+  await p.route('https://tile.openstreetmap.org/**', r => { tiles++; r.fulfill({ path: path.resolve(__dirname, '..', 'icon.png') }); });
+  await p.route('https://nominatim.openstreetmap.org/**', r => { search = r.request().url(); r.fulfill({ contentType: 'application/json', body: JSON.stringify([{ lat: '48.137', lon: '11.575', display_name: 'München, Bayern' }]) }); });
+  const linkIdx = await p.evaluate(() => model.links.findIndex(l => l.from === 'b10' && l.to === 'b11'));
+  await p.evaluate(i => { sel = { kind: 'link', idx: i }; render(); renderSide(); }, linkIdx);
+  await p.selectOption('#trMode', 'auto'); await p.waitForTimeout(80);
+  await p.fill('[data-tr="meters"]', '17500'); await p.press('[data-tr="meters"]', 'Tab'); await p.waitForTimeout(80);
+  check((await p.textContent('#side')).includes('Fahrzeit') && (await p.textContent('#side')).includes('30'), 'Fahrzeit 30 min bei 17,5 km und 35 km/h');
+  check(await p.$$eval('path.link.tr-auto', l => l.length) === 1 && (await p.textContent('#links')).includes('🚗 17,5 km'), 'Strecke mit Auto und Entfernung beschriftet');
+  await p.fill('[data-tr="vehicles"]', '1'); await p.press('[data-tr="vehicles"]', 'Tab'); await p.waitForTimeout(80);
+  await p.check('#trBack'); await p.waitForTimeout(80);
+  await p.click('#btnFast'); await p.waitForTimeout(800);
+  check((await p.textContent('#side')).includes('Fahrten'), 'Strecke hat eigene Ergebnisse (Fahrten)');
+  await p.mouse.click(700, 760); await p.waitForTimeout(150);
+  check((await p.textContent('#side')).includes('unterwegs'), 'Engpass-Übersicht zeigt die Auslastung der Fahrzeuge');
+  // Animation: Fahrzeuge auf der Strecke
+  await p.evaluate(i => { model.links[i].transport = { mode: 'auto', meters: 3000000 }; changed(); }, linkIdx);
+  await p.click('#btnPlay'); await p.waitForTimeout(4000);
+  const veh = await p.$$eval('g.veh', v => v.length);
+  await p.click('#btnPlay');
+  check(veh > 0, 'Animation zeigt Fahrzeuge auf der Strecke (' + veh + ')');
+  // Karte
+  await p.click('#btnReset'); await p.mouse.click(700, 760); await p.waitForTimeout(80);
+  await p.selectOption('#bgType', 'osm'); await p.waitForTimeout(300);
+  check(tiles > 0 && await p.$$eval('#bg image', i => i.length) > 0, 'Karte lädt Kacheln von OpenStreetMap');
+  check(await p.isVisible('#osmAttr'), 'Quellenangabe OpenStreetMap sichtbar');
+  await p.fill('#bgSearch', 'München'); await p.click('#bgFind'); await p.waitForTimeout(300);
+  check(search.includes('q=M%C3%BCnchen') && await p.evaluate(() => model.settings.bg.lat === 48.137), 'Ortssuche setzt die Karte');
+  await p.evaluate(i => { sel = { kind: 'link', idx: i }; render(); renderSide(); }, linkIdx);
+  await p.check('#trAuto'); await p.waitForTimeout(100);
+  const m1 = await p.evaluate(i => model.links[i].transport.meters, linkIdx);
+  check(m1 > 100 && await p.$eval('[data-tr="meters"]', i => i.disabled), 'Entfernung aus der Karte gemessen (' + m1 + ' m)');
+  await p.evaluate(() => { byId('b11').x -= 400; save(); render(); });
+  const m2 = await p.evaluate(i => model.links[i].transport.meters, linkIdx);
+  check(m2 > m1, 'Verschieben ändert die Entfernung');
+  await p.screenshot({ path: SHOTS + '/32-karte.png' });
+  // Lageplan
+  await p.mouse.click(700, 760); await p.waitForTimeout(80);
+  await p.selectOption('#bgType', 'plan');
+  await p.setInputFiles('#fileImg', path.resolve(__dirname, '..', 'icon.png')); await p.waitForTimeout(500);
+  check(await p.$$eval('#bg image', i => i.length === 1 && i[0].getAttribute('href').startsWith('data:image/')), 'Lageplan als Hintergrundbild');
+  check(await p.evaluate(() => Math.abs(mPerPx() - 100 / model.settings.bg.w) < 1e-9), 'Maßstab aus der Bildbreite');
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Strecken)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
   console.log('iPhone');
@@ -662,6 +767,10 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(await p.isVisible('#scLabel') && await p.evaluate(() => sc().label === 'Kfz-Zulassung'), 'Szenario aus Beschreibung auf dem iPhone');
   check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Szenario-Editor ohne seitliches Überlaufen');
   await p.screenshot({ path: SHOTS + '/10e-iphone-szenario-editor.png' });
+  await p.evaluate(() => { switchScenario('behoerde'); model.settings.nodeStyle = 'symbol'; changed(); fitView(); });
+  await p.tap('#btnFast'); await p.waitForTimeout(400);
+  check(await p.$$eval('#nodes circle.body', c => c.length) >= 8, 'Symbol-Stil auf dem iPhone');
+  await p.screenshot({ path: SHOTS + '/10f-iphone-symbole.png' });
   check(p.errors.length === 0, 'keine Fehler in der Konsole (iPhone)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
@@ -674,6 +783,9 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   await p.screenshot({ path: SHOTS + '/12-dunkel-szenario-editor.png' });
   await p.click('#btnNewSc'); await p.waitForTimeout(100);
   await p.screenshot({ path: SHOTS + '/13-dunkel-neues-szenario.png' });
+  await p.evaluate(() => { switchScenario('behoerde'); model.settings.nodeStyle = 'symbol'; changed(); fitView(); });
+  await p.click('#btnPlay'); await p.waitForTimeout(2500); await p.click('#btnPlay'); await p.waitForTimeout(200);
+  await p.screenshot({ path: SHOTS + '/14-dunkel-symbole.png' });
   check(p.errors.length === 0, 'keine Fehler im Dunkelmodus');
   await p.context().close();
 
