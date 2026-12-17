@@ -17,7 +17,7 @@ jobs:
       - name: App-Dateien nach gh-pages
         run: |
           mkdir /tmp/site
-          cp index.html engine.js scenarios.js sw.js manifest.json icon.png apple-touch-icon.png .nojekyll /tmp/site/
+          cp index.html engine.js scenarios.js importer.js sw.js manifest.json icon.png apple-touch-icon.png .nojekyll /tmp/site/
           cd /tmp/site
           git init -q -b gh-pages
           git config user.name "github-actions[bot]"

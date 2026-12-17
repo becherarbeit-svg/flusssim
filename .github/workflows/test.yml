@@ -11,7 +11,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-save playwright && npx playwright install --with-deps chromium
-      - run: node --test tests/engine.test.js
+      - run: node --test tests/engine.test.js tests/importer.test.js
       - run: node tests/sw.test.js
       - run: node tests/ui.test.js screenshots
       - uses: actions/upload-artifact@v4

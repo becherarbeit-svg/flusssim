@@ -1,0 +1,28 @@
+@startuml
+title Reisekostenabrechnung
+|Mitarbeitende|
+start
+:Abrechnung
+einreichen;
+|Reisekostenstelle|
+:Belege prüfen;
+if (Belege vollständig?) then (ja)
+  :Erstattung berechnen; <<system>>
+else (nein (25 %))
+  :Belege nachfordern;
+  :Antwort abwarten<
+  :Belege prüfen (2. Runde);
+endif
+fork
+  :Kostenstelle buchen; <<system>>
+fork again
+  :Freigabe Vorgesetzte;
+end fork
+repeat
+  :Zahlung anweisen;
+repeat while (Zahlung fehlgeschlagen?) is (ja) not (nein)
+note right
+  Hinweis wird ignoriert
+end note
+stop
+@enduml

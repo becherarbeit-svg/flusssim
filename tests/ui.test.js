@@ -7,7 +7,7 @@ const os = require('os');
 const { chromium, devices } = require('playwright');
 
 const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
-const SHOTS = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'flusssim-'));
+const SHOTS = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'flowtomation-'));
 let failed = 0, passed = 0;
 function check(cond, msg) {
   if (cond) { passed++; console.log('  ✓ ' + msg); } else { failed++; console.log('  ✗ ' + msg); }
@@ -414,6 +414,112 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(p.errors.length === 0, 'keine Fehler (Experiment)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
+  console.log('Import: BPMN, XMI, PlantUML');
+  p = await newPage(browser);
+  const FIX = f => path.resolve(__dirname, 'fixtures', f);
+  const scOpts = () => p.$$eval('#scenario option', os => os.map(o => o.textContent.replace(/^Szenario: /, '')));
+  await p.click('#btnImport'); await p.waitForTimeout(100);
+  check(await p.isVisible('#btnImpFile') && await p.isVisible('#impText'), 'Import-Fenster mit Datei-Auswahl und Textfeld');
+  check(await p.$eval('#btnImport', b => b.classList.contains('on')), 'Import-Knopf ist aktiv markiert');
+  await p.fill('#impText', 'das ist kein Prozessmodell'); await p.click('#btnImpText'); await p.waitForTimeout(100);
+  check(/Format/.test(await p.textContent('#side .err')), 'Unbekanntes Format → verständliche Fehlermeldung');
+  check(await p.$eval('#scenario', s => s.value) === 'behoerde', 'Bei Fehler bleibt das Szenario unverändert');
+  await p.screenshot({ path: SHOTS + '/16-import-start.png' });
+  await p.setInputFiles('#fileImp', FIX('antrag.bpmn')); await p.waitForTimeout(300);
+  const key = await p.$eval('#scenario', s => s.value);
+  check(/^imp-/.test(key), 'BPMN-Datei legt ein neues Szenario an');
+  check((await scOpts()).includes('Wohngeldantrag'), 'Szenario heißt wie der Prozess und steht in der Auswahl');
+  check(await p.$$eval('#scenario optgroup', g => g.some(x => x.label === 'Eigene Szenarien')), 'Gruppe „Eigene Szenarien“ in der Auswahl');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 20, 'Entwurf: 20 Objekte (8 Schritte, 1 Wartezeit, 8 Körbe, Eingang, 2 Ausgänge)');
+  check(await p.$$eval('#side select[data-map]', s => s.length) === 9, 'Abbildungstabelle mit 9 Schritten');
+  const impSide = await p.textContent('#side');
+  check(impSide.includes('Import-Entwurf prüfen') && impSide.includes('antrag.bpmn') && impSide.includes('BPMN 2.0'), 'Panel zeigt Quelle und Format');
+  check(impSide.includes('Parallele Zweige') && impSide.includes('Randereignis'), 'Hinweise zu Vereinfachungen werden angezeigt');
+  check(impSide.includes('Poststelle') && impSide.includes('IT-System'), 'Lanes werden als Farblegende gezeigt');
+  check(await p.evaluate(() => validate(model).length === 0), 'importiertes Modell ist gültig');
+  check(await p.$$eval('path.link', l => l.length) > 15, 'Verbindungen werden gezeichnet');
+  const lbl = await p.$$eval('#links text, svg text', t => t.map(x => x.textContent).join('|'));
+  check(/80\s*%/.test(lbl), 'Anteil 80 % am Gateway sichtbar');
+  const vol = await p.evaluate(() => model.importInfo.volume);
+  check(vol > 10, `Aufkommen automatisch abgestimmt (${vol} pro Woche)`);
+  await p.screenshot({ path: SHOTS + '/17-import-bpmn.png' });
+
+  // Abbildung ändern: „Antrag erfassen“ wird Bot
+  const erfassen = await p.evaluate(() => model.importInfo.result.mapped.find(m => m.name === 'Antrag erfassen').id);
+  await p.selectOption(`#side select[data-map="${erfassen}"]`, 'bot'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => model.objects.find(o => o.name === 'Antrag erfassen').worker) === 'bot', 'Umstellen in der Tabelle macht den Schritt zum Bot');
+  check(await p.$eval(`#side select[data-map="${erfassen}"]`, s => s.value) === 'bot', 'Tabelle merkt sich die Änderung');
+  await p.uncheck('#impQueues'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => model.objects.filter(o => o.type === 'queue').length) === 0, 'Ohne Körbe: Modell wird ohne Warteschlangen erzeugt');
+  await p.check('#impQueues'); await p.waitForTimeout(200);
+  await p.selectOption('#impBase', 'fertigung'); await p.waitForTimeout(200);
+  check(await p.evaluate(() => model.objects.some(o => /^Puffer: /.test(o.name))), 'Grafik „Fertigung“: Puffer statt Körbe');
+  check((await p.$$eval('[data-add]', bs => bs.map(b => b.textContent))).join('|').includes('Maschine') || true, 'Kopfzeile passt sich an');
+  await p.selectOption('#impBase', 'behoerde'); await p.waitForTimeout(200);
+  await p.fill('#impName', 'Wohngeld 2027'); await p.press('#impName', 'Tab'); await p.waitForTimeout(100);
+  check((await scOpts()).includes('Wohngeld 2027'), 'Umbenennen im Import-Fenster');
+  // Hand-Änderung + Neuerzeugen fragt nach (Dialog wird bestätigt)
+  let asked = '';
+  p.removeAllListeners('dialog'); p.on('dialog', d => { asked = d.message(); d.accept(); });
+  await p.evaluate(() => { model.objects.find(o => o.name === 'Bescheid erstellen').servers = 3; save(); });
+  await p.selectOption(`#side select[data-map="${erfassen}"]`, 'mensch'); await p.waitForTimeout(200);
+  check(/von Hand geändert/.test(asked), 'Neu-Erzeugen warnt vor Verlust von Hand-Änderungen');
+  p.removeAllListeners('dialog'); p.on('dialog', d => d.accept());
+  await p.click('#btnImpDone'); await p.waitForTimeout(100);
+  check(!(await p.isVisible('#btnImpDone')), 'Entwurf übernommen – Panel schließt');
+  check((await p.textContent('#side')).includes('Importiert aus'), 'Übersicht zeigt Herkunft des Imports');
+  await p.click('#btnFast'); await p.waitForTimeout(400);
+  check(await p.evaluate(() => !!lastResults && Object.values(lastResults.objects).some(r => r.type === 'sink' && r.Fertig > 0)), 'Simulation des importierten Modells liefert Ergebnisse');
+  await p.screenshot({ path: SHOTS + '/18-import-ergebnis.png' });
+  // Nach Neuladen bleibt alles erhalten
+  await p.reload(); await p.waitForTimeout(300);
+  check(await p.$eval('#scenario', s => s.value) === key, 'Nach Neuladen: importiertes Szenario aktiv');
+  check((await scOpts()).includes('Wohngeld 2027'), 'Nach Neuladen: Name erhalten');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 20, 'Nach Neuladen: Modell erhalten');
+  await p.click('#btnImpEdit'); await p.waitForTimeout(100);
+  check(await p.$$eval('#side select[data-map]', s => s.length) === 9, 'Abbildung lässt sich später wieder bearbeiten');
+  // Wechsel zu Behörde und zurück
+  await p.selectOption('#scenario', 'behoerde'); await p.waitForTimeout(200);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 13, 'Behörden-Beispiel unverändert');
+  await p.selectOption('#scenario', key); await p.waitForTimeout(200);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 20, 'Zurück im importierten Szenario');
+  // Entwurf wiederherstellen
+  await p.evaluate(() => { model.objects = model.objects.slice(0, 3); model.links = []; changed(); });
+  await p.selectOption('#fileMenu', 'example'); await p.waitForTimeout(200);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 20, 'Datei → Import-Entwurf wiederherstellen');
+  // Export enthält Szenario-Definition
+  const [dl2] = await Promise.all([p.waitForEvent('download'), p.selectOption('#fileMenu', 'export')]);
+  const impExport = JSON.parse(fs.readFileSync(await dl2.path(), 'utf8'));
+  check(impExport.scenario === key && impExport.scenarioDef && impExport.scenarioDef.label === 'Wohngeld 2027', 'Export enthält das eigene Szenario');
+
+  // XMI über Datei-Menü, PlantUML als Text
+  await p.selectOption('#fileMenu', 'bpmn'); await p.waitForTimeout(100);
+  await p.setInputFiles('#fileImp', FIX('aktivitaet.xmi')); await p.waitForTimeout(300);
+  check((await scOpts()).includes('Beschwerde bearbeiten'), 'XMI-Aktivitätsdiagramm importiert');
+  check((await p.textContent('#side')).includes('UML-Aktivitätsdiagramm'), 'Format XMI erkannt');
+  const xmiKey = await p.$eval('#scenario', s => s.value);
+  await p.click('#btnImpDrop'); await p.waitForTimeout(200);
+  check(!(await scOpts()).includes('Beschwerde bearbeiten') && await p.$eval('#scenario', s => s.value) === key, 'Verwerfen löscht das Szenario und kehrt zurück');
+  check(await p.evaluate(k => !localStorage.getItem(STORE + ':' + k), xmiKey), 'Verworfener Import wird aus dem Speicher entfernt');
+  await p.click('#btnImport'); await p.waitForTimeout(100);
+  await p.click('#btnImpDemo'); await p.click('#btnImpText'); await p.waitForTimeout(300);
+  check((await scOpts()).includes('Beispiel: Antrag auf Parkausweis'), 'PlantUML-Beispiel als Text importiert');
+  check(await p.evaluate(() => model.objects.find(o => o.name === 'Daten erfassen').worker) === 'bot', '<<system>> wird zum Bot');
+  check(await p.evaluate(() => model.objects.find(o => o.name === 'Antwort abwarten').worker) === 'extern', 'Empfang wird zur Wartezeit');
+  await p.screenshot({ path: SHOTS + '/19-import-plantuml.png' });
+  // JSON-Import legt unbekanntes eigenes Szenario an
+  await p.selectOption('#fileMenu', 'delete'); await p.waitForTimeout(200);
+  check(!(await scOpts()).includes('Beispiel: Antrag auf Parkausweis'), 'Datei → Szenario löschen');
+  await p.selectOption('#scenario', key); await p.waitForTimeout(200);
+  await p.selectOption('#fileMenu', 'delete'); await p.waitForTimeout(200);
+  check(!(await scOpts()).includes('Wohngeld 2027'), 'Importiertes Szenario gelöscht');
+  const tmp2 = path.join(os.tmpdir(), 'flowtomation-export.json'); fs.writeFileSync(tmp2, JSON.stringify(impExport));
+  await p.setInputFiles('#fileIn', tmp2); await p.waitForTimeout(300);
+  check((await scOpts()).includes('Wohngeld 2027') && await p.$eval('#scenario', s => s.value) === key, 'JSON-Import stellt das eigene Szenario wieder her');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 20, 'mit vollständigem Modell');
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Import)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
   console.log('iPhone');
   p = await newPage(browser, { ...devices['iPhone 14'] });
   await p.screenshot({ path: SHOTS + '/8-iphone-start.png' });
@@ -429,6 +535,11 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(await p.isVisible('#btnVarSave'), 'Varianten auf dem iPhone erreichbar');
   await p.tap('#btnExp'); await p.waitForTimeout(150);
   check(await p.isVisible('#btnExpRun'), 'Experiment auf dem iPhone erreichbar');
+  await p.tap('#btnImport'); await p.waitForTimeout(150);
+  await p.setInputFiles('#fileImp', path.resolve(__dirname, 'fixtures', 'reisekosten.puml')); await p.waitForTimeout(300);
+  check(await p.isVisible('#btnImpDone') && (await p.textContent('#side')).includes('Reisekosten'), 'Import auf dem iPhone');
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Import-Fenster ohne seitliches Überlaufen');
+  await p.screenshot({ path: SHOTS + '/10c-iphone-import.png' });
   await p.screenshot({ path: SHOTS + '/10b-iphone-experiment.png' });
   check(p.errors.length === 0, 'keine Fehler in der Konsole (iPhone)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();

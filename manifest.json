@@ -1,6 +1,6 @@
 {
-  "name": "FlussSim – Prozesssimulation",
-  "short_name": "FlussSim",
+  "name": "Flowtomation – Prozesssimulation",
+  "short_name": "Flowtomation",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

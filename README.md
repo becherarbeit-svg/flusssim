@@ -1,12 +1,12 @@
-# FlussSim 1.0 – Prozesssimulation im Browser
+# Flowtomation 1.1 – Prozesssimulation im Browser
 
-FlussSim simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
+Flowtomation simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
 
 **App öffnen:** https://becherarbeit-svg.github.io/flusssim/
 
-FlussSim ist eine eigenständige App mit eigenem Repository; die frühere Adresse unter `notizen/simulator/` leitet hierher weiter.
+Flowtomation ist eine eigenständige App mit eigenem Repository; die frühere Adresse unter `notizen/simulator/` leitet hierher weiter.
 
-Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bildschirm“ wählen. Danach startet FlussSim wie eine App und funktioniert auch offline.
+Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bildschirm“ wählen. Danach startet Flowtomation wie eine App und funktioniert auch offline.
 
 ## Bedienung in Kürze
 
@@ -27,16 +27,45 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 | Fehler von Bots abbilden | Bot antippen und die Fehlerquote einstellen. Die Klärfälle gehen ins Clearing. |
 | Modell sichern oder teilen | Datei, dann Exportieren oder Importieren (JSON, inklusive Varianten) |
 
+## Prozessmodelle importieren (neu in 1.1)
+
+Über **📥 Import** (oder das Menü „Datei“) lassen sich vorhandene Prozessmodelle übernehmen. Daraus entsteht ein **neues, eigenes Szenario** mit einem änderbaren Entwurf.
+
+Unterstützte Formate:
+
+- **BPMN 2.0** (`.bpmn`, `.xml`), zum Beispiel aus Camunda Modeler, bpmn.io, Signavio, ADONIS oder Bizagi
+- **UML-Aktivitätsdiagramme als XMI** (`.xmi`, `.uml`), zum Beispiel aus Enterprise Architect, Papyrus oder MagicDraw
+- **PlantUML-Aktivitätsdiagramme** (`.puml` oder als Text eingefügt)
+
+So wird abgebildet:
+
+| Im Modell | In Flowtomation |
+|---|---|
+| Startereignis / Startknoten | Eingang |
+| Benutzer-, manuelle, allgemeine Aufgabe, Teilprozess | Arbeitsplatz Mensch, davor ein Korb |
+| Service-, Skript-, Regel-, Sendeaufgabe (PlantUML `<<system>>`) | Arbeitsplatz Bot |
+| Empfangsaufgabe, Zwischen- oder Zeitereignis | Wartezeit (Dauer aus z. B. `P14D`) |
+| Exklusives / inklusives Gateway, Entscheidung | Verteilung nach Anteilen; „ja (80 %)“ wird übernommen, sonst gleich verteilt |
+| Paralleles Gateway, Fork/Join | Zweige werden nacheinander bearbeitet (Hinweis im Entwurf) |
+| Angeheftetes Ereignis | Alternativer Weg mit 10 % (Zeitereignis 20 %) |
+| Rücksprung (Schleife) | 20 % zurück |
+| Lane / Partition | Farbe des Kästchens und Rolle in der Beschreibung |
+| Endereignis / Endknoten | Ausgang |
+
+Im Import-Fenster lässt sich jeder Schritt auf Mensch, Bot oder Wartezeit umstellen, die Grafik wählen (Behörde, Allgemein, Fertigung) und das Szenario umbenennen. Alle Vereinfachungen werden als Hinweise aufgelistet. Bearbeitungszeiten und Aufkommen sind Annahmen und sollten danach am Objekt angepasst werden. Eigene Szenarien lassen sich über „Datei“ umbenennen, löschen und mit der JSON-Datei weitergeben.
+
 ## Technik
 
-Alle Dateien liegen im Hauptverzeichnis, GitHub Pages veröffentlicht den Zweig `main` direkt. `npm test` führt alle Tests aus.
+Alle Dateien liegen im Hauptverzeichnis, Bei jedem Push auf `main` kopiert ein Workflow die App in den Zweig `gh-pages`, den GitHub Pages veröffentlicht. `npm test` führt alle Tests aus.
 
 - **Dateien:**
   - `engine.js` enthält die Simulations-Engine: ereignisdiskret, mit Kalender, Kosten und Statistik.
   - `scenarios.js` enthält die Szenarien Behörde, Fertigung und Allgemein mit ihren Beispielen.
+  - `importer.js` liest BPMN, XMI und PlantUML ein und erzeugt daraus einen Modellentwurf (läuft in Node und im Browser).
   - `index.html` enthält die Oberfläche. Die App kommt ohne Abhängigkeiten aus und läuft offline als PWA (`sw.js`, `manifest.json`).
 - **Tests:**
   - `node --test tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
+  - `node --test tests/importer.test.js` prüft den Import mit Beispieldateien in `tests/fixtures/`.
   - `node tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
   - `node tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.
 
