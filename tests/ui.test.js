@@ -300,6 +300,10 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check((await p.textContent('#addGrp')).includes('＋ Team'), 'eigener Begriff im Hinzufügen-Knopf');
   await p.fill('[data-s="itemsName"]', 'Vorgänge'); await p.press('[data-s="itemsName"]', 'Tab'); await p.waitForTimeout(100);
   check(await p.evaluate(() => itemsW()) === 'Vorgänge', 'eigener Begriff für Fälle');
+  await p.$eval('#side', d => { d.scrollTop = 0; });
+  await p.screenshot({ path: SHOTS + '/21-szenario-editor.png' });
+  await p.$eval('#side', d => { d.scrollTop = 600; });
+  await p.screenshot({ path: SHOTS + '/21b-szenario-symbole.png' });
   await p.click('[data-add="activity"]'); await p.waitForTimeout(100);
   check((await p.evaluate(() => byId(sel.id).name)).startsWith('Team ') && await p.evaluate(() => byId(sel.id).costHour) === 65, 'neues Objekt nutzt Begriff und Kostensatz des Szenarios');
   await p.click('#btnDel');
@@ -520,6 +524,115 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(p.errors.length === 0, 'keine Fehler in der Konsole (Import)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
+  console.log('Szenario-Baukasten: selbst bauen');
+  p = await newPage(browser);
+  const scOpts2 = () => p.$$eval('#scenario option', os => os.map(o => o.textContent));
+  check((await scOpts2()).some(t => t.includes('Neues Szenario')), 'Szenario-Auswahl bietet „＋ Neues Szenario …“');
+  await p.selectOption('#scenario', '__new'); await p.waitForTimeout(150);
+  check(await p.$eval('#scenario', s => s.value) === 'behoerde', 'Auswahl bleibt auf dem aktuellen Szenario');
+  const hub = await p.textContent('#side');
+  check(hub.includes('1. Selbst bauen') && hub.includes('2. Aus einem BPMN-Modell') && hub.includes('3. Aus einer Beschreibung'), 'Drei Wege werden angeboten');
+  check(await p.$eval('#btnNewSc', b => b.classList.contains('on')), '✨-Knopf ist aktiv markiert');
+  await p.screenshot({ path: SHOTS + '/20-neues-szenario.png' });
+  await p.$eval('#side', d => { d.scrollTop = d.scrollHeight; });
+  await p.screenshot({ path: SHOTS + '/20b-neues-szenario-beschreibung.png' });
+  await p.fill('#bkLabel', 'Wohngeldstelle');
+  await p.click('#bkCreateOwn'); await p.waitForTimeout(250);
+  const ownKey = await p.$eval('#scenario', s => s.value);
+  check(ownKey.startsWith('eigen-') && (await scOpts2()).includes('Szenario: Wohngeldstelle'), 'Eigenes Szenario angelegt und ausgewählt');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 4, 'Kleiner Startablauf mit 4 Bausteinen');
+  check(await p.isVisible('#scLabel') && await p.isVisible('[data-scterm="item"]'), 'Szenario-Editor öffnet sich');
+  // eigene Begriffe
+  const setTerm = async (k, v) => { await p.fill(`[data-scterm="${k}"]`, v); await p.press(`[data-scterm="${k}"]`, 'Tab'); await p.waitForTimeout(80); };
+  await setTerm('items', 'Wohngeldanträge');
+  await setTerm('names.source', 'Briefkasten');
+  await setTerm('names.activity', 'Prüfung');
+  await setTerm('worker.bot', 'KI-Assistent');
+  const add2 = await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim()));
+  check(add2[0] === '＋ Briefkasten' && add2[2] === '＋ Prüfung', 'Kopfzeile nutzt die eigenen Begriffe');
+  check(await p.$eval(pillOf('n3'), g => g.textContent.includes('KI-Assistent')), 'Tausch-Knopf heißt „⇄ KI-Assistent“');
+  // eigene Symbole und Farben
+  await p.selectOption('[data-scicon="source"]', '📨'); await p.waitForTimeout(100);
+  check(await p.$eval('g.node[data-id="n1"]', g => g.textContent.includes('📨')), 'Eigenes Symbol für den Eingang');
+  await p.selectOption('[data-scicon="mensch"]', 'group'); await p.waitForTimeout(100);
+  check(await p.$$eval('g.node[data-id="n3"] circle', c => c.length) >= 2, 'Grafik „Team“ für Menschen');
+  await p.$eval('[data-sccol="mensch"]', i => { i.value = '#db2777'; i.dispatchEvent(new Event('change')); }); await p.waitForTimeout(100);
+  check(await p.$eval('g.node[data-id="n3"]', g => /db2777/i.test(g.innerHTML)), 'Eigene Farbe für Menschen');
+  await p.fill('[data-sccost="costHour"]', '72'); await p.press('[data-sccost="costHour"]', 'Tab'); await p.waitForTimeout(80);
+  await p.$eval('#side', d => { d.scrollTop = 0; });
+  await p.screenshot({ path: SHOTS + '/21-szenario-editor.png' });
+  await p.$eval('#side', d => { d.scrollTop = 600; });
+  await p.screenshot({ path: SHOTS + '/21b-szenario-symbole.png' });
+  await p.click('[data-add="activity"]'); await p.waitForTimeout(100);
+  check(await p.evaluate(() => model.objects[model.objects.length - 1].costHour) === 72, 'Neuer Arbeitsplatz übernimmt die Kosten-Vorgabe');
+  // Beispiel speichern und laden
+  await p.mouse.click(700, 700); await p.waitForTimeout(80);   // Hintergrund antippen → zurück zum Szenario-Editor
+  check(await p.isVisible('#scSaveEx'), 'Nach dem Abwählen ist der Szenario-Editor wieder da');
+  await p.click('#btnBack'); await p.waitForTimeout(80);
+  await p.click('#btnScEdit'); await p.waitForTimeout(80);
+  await p.click('#scSaveEx'); await p.waitForTimeout(80);
+  await p.evaluate(() => { model.objects = []; model.links = []; changed(); });
+  await p.click('#scLoadEx'); await p.waitForTimeout(150);
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 5, 'Gespeichertes Beispiel wird wieder geladen');
+  // Szenario übersteht Neuladen, Wechsel und zurück
+  await p.selectOption('#scenario', 'fertigung'); await p.waitForTimeout(150);
+  check((await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim())))[0] === '＋ Rohmaterial', 'Fertigung behält ihre eigenen Begriffe');
+  await p.reload(); await p.waitForTimeout(300);
+  await p.selectOption('#scenario', ownKey); await p.waitForTimeout(200);
+  check((await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim())))[0] === '＋ Briefkasten', 'Eigene Begriffe nach dem Neuladen erhalten');
+  check(await p.$eval('g.node[data-id="n1"]', g => g.textContent.includes('📨')), 'Eigene Symbole nach dem Neuladen erhalten');
+  // Export enthält die vollständige Szenario-Definition
+  const [dlSc] = await Promise.all([p.waitForEvent('download'), p.selectOption('#fileMenu', 'export')]);
+  const exp2 = JSON.parse(fs.readFileSync(await dlSc.path(), 'utf8'));
+  check(exp2.scenarioDef && exp2.scenarioDef.items === 'Wohngeldanträge' && exp2.scenarioDef.icons.source === '📨' && exp2.scenarioDef.colors.mensch === '#db2777', 'Export enthält Begriffe, Symbole und Farben');
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Baukasten)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+
+  console.log('Szenario-Baukasten: aus einer Beschreibung');
+  await p.click('#btnNewSc'); await p.waitForTimeout(100);
+  await p.fill('#bkDesc', 'In der Kfz-Zulassung kommen Anträge an, werden geprüft und beschieden.');
+  await p.click('#bkShow'); await p.waitForTimeout(80);
+  check((await p.inputValue('#bkPrompt')).includes('Kfz-Zulassung kommen Anträge') && (await p.inputValue('#bkPrompt')).includes('flowtomation-szenario'), 'Prompt enthält Beschreibung und Format');
+  await p.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.click('#bkCopy'); await p.waitForTimeout(100);
+  check((await p.evaluate(() => navigator.clipboard.readText())).includes('Kfz-Zulassung kommen Anträge'), 'Prompt in die Zwischenablage kopiert');
+  const [popup] = await Promise.all([p.context().waitForEvent('page'), p.click('#bkClaude')]);
+  check(popup.url().startsWith('https://claude.ai/new?q=') && decodeURIComponent(popup.url()).includes('Kfz-Zulassung'), '„In Claude öffnen“ übergibt den Prompt');
+  await popup.close();
+  await p.fill('#bkAnswer', 'Tut mir leid, dazu habe ich keine Angaben.'); await p.click('#bkCreate'); await p.waitForTimeout(100);
+  check((await p.textContent('#side')).includes('kein JSON'), 'Unbrauchbare Antwort: verständliche Meldung');
+  await p.click('#bkDemo'); await p.waitForTimeout(80);
+  await p.fill('#bkAnswer', 'Hier ist das Szenario:\n```json\n' + (await p.inputValue('#bkAnswer')) + '\n```');
+  await p.click('#bkCreate'); await p.waitForTimeout(300);
+  check((await scOpts2()).includes('Szenario: Kfz-Zulassung'), 'Szenario aus der KI-Antwort angelegt');
+  check((await p.$$eval('[data-add]', bs => bs.map(b => b.textContent.trim()))).join('|') === '＋ Antragseingang|＋ Korb|＋ Sachbearbeitung|＋ Erledigt', 'Begriffe aus der Antwort übernommen');
+  check(await p.$$eval('#nodes > g.node', n => n.length) === 9, 'Modell mit Körben und Clearing (9 Bausteine)');
+  check(await p.evaluate(() => validate(model).length === 0 && calOn()), 'Modell ist gültig, Dienstzeiten als Kalender');
+  check(await p.isVisible('#scLabel'), 'Danach öffnet der Szenario-Editor');
+  await p.click('#btnBack'); await p.click('#btnFast'); await p.waitForTimeout(500);
+  check((await p.textContent('#side')).includes('Erledigte') || (await p.textContent('#side')).includes('Durchsatz'), 'Szenario lässt sich rechnen');
+  check(await p.$$eval('g.pile', ps => ps.some(x => x.childElementCount > 0)), 'Stapel zeigen Staus');
+  await p.screenshot({ path: SHOTS + '/22-aus-beschreibung.png' });
+  // KI-Antwort als JSON-Datei über Datei → Importieren
+  const tmp3 = path.join(os.tmpdir(), 'flowtomation-ki.json');
+  fs.writeFileSync(tmp3, JSON.stringify({ format: 'flowtomation-szenario', name: 'Aus Datei', grafik: 'allgemein',
+    schritte: [{ id: 'a', typ: 'eingang', abstand: 5 }, { id: 'b', typ: 'arbeitsplatz', name: 'Tun', dauer: 3 }, { id: 'c', typ: 'ausgang', name: 'Fertig' }],
+    verbindungen: [{ von: 'a', nach: 'b' }, { von: 'b', nach: 'c' }] }));
+  await p.setInputFiles('#fileIn', tmp3); await p.waitForTimeout(300);
+  check((await scOpts2()).includes('Szenario: Aus Datei'), 'KI-Antwort auch als JSON-Datei einlesbar');
+  // BPMN über den Hub
+  await p.click('#btnNewSc'); await p.waitForTimeout(100);
+  await p.setInputFiles('#fileImp', FIX('antrag.bpmn')); await p.waitForTimeout(300);
+  check(await p.isVisible('#btnImpDone'), 'BPMN-Import aus dem Hub');
+  await p.click('#btnImpDone'); await p.waitForTimeout(100);
+  check(await p.isVisible('#btnScEdit'), 'Auch importierte Szenarien lassen sich gestalten');
+  await p.click('#btnScEdit'); await p.waitForTimeout(100);
+  await setTerm('item', 'Vorgang');
+  check(await p.evaluate(() => sc().item === 'Vorgang'), 'Begriffe am importierten Szenario änderbar');
+  await p.click('#scDelete'); await p.waitForTimeout(200);
+  check(await p.$eval('#scenario', s => s.value) === 'behoerde', 'Szenario löschen kehrt zur Behörde zurück');
+  check(p.errors.length === 0, 'keine Fehler in der Konsole (Beschreibung)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
+  await p.context().close();
+
   console.log('iPhone');
   p = await newPage(browser, { ...devices['iPhone 14'] });
   await p.screenshot({ path: SHOTS + '/8-iphone-start.png' });
@@ -541,6 +654,14 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Import-Fenster ohne seitliches Überlaufen');
   await p.screenshot({ path: SHOTS + '/10c-iphone-import.png' });
   await p.screenshot({ path: SHOTS + '/10b-iphone-experiment.png' });
+  await p.tap('#btnNewSc'); await p.waitForTimeout(150);
+  check(await p.isVisible('#bkLabel') && await p.isVisible('#bkDesc'), 'Neues Szenario auf dem iPhone erreichbar');
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Neues-Szenario-Fenster ohne seitliches Überlaufen');
+  await p.screenshot({ path: SHOTS + '/10d-iphone-neues-szenario.png', fullPage: true });
+  await p.tap('#bkDemo'); await p.tap('#bkCreate'); await p.waitForTimeout(300);
+  check(await p.isVisible('#scLabel') && await p.evaluate(() => sc().label === 'Kfz-Zulassung'), 'Szenario aus Beschreibung auf dem iPhone');
+  check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Szenario-Editor ohne seitliches Überlaufen');
+  await p.screenshot({ path: SHOTS + '/10e-iphone-szenario-editor.png' });
   check(p.errors.length === 0, 'keine Fehler in der Konsole (iPhone)' + (p.errors.length ? ': ' + p.errors.join(' | ') : ''));
   await p.context().close();
 
@@ -548,6 +669,11 @@ const nodeBody = id => `g.node[data-id="${id}"] rect.body`;
   p = await newPage(browser, { colorScheme: 'dark' });
   await p.click('#btnPlay'); await p.waitForTimeout(3000); await p.click('#btnPlay'); await p.waitForTimeout(200);
   await p.screenshot({ path: SHOTS + '/11-dunkel.png' });
+  await p.click('#btnNewSc'); await p.waitForTimeout(100);
+  await p.click('#bkDemo'); await p.click('#bkCreate'); await p.waitForTimeout(300);
+  await p.screenshot({ path: SHOTS + '/12-dunkel-szenario-editor.png' });
+  await p.click('#btnNewSc'); await p.waitForTimeout(100);
+  await p.screenshot({ path: SHOTS + '/13-dunkel-neues-szenario.png' });
   check(p.errors.length === 0, 'keine Fehler im Dunkelmodus');
   await p.context().close();
 

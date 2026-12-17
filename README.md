@@ -1,4 +1,4 @@
-# Flowtomation 1.1 – Prozesssimulation im Browser
+# Flowtomation 1.2 – Prozesssimulation im Browser
 
 Flowtomation simuliert Abläufe mit Eingängen, Warteschlangen, Arbeitsplätzen und Ausgängen. Der Schwerpunkt ist die Frage, ob es sich lohnt, einen Arbeitsschritt statt mit einem Menschen mit einem Bot oder einer KI zu besetzen.
 
@@ -22,12 +22,33 @@ Auf dem iPhone die Seite in Safari öffnen, dann „Teilen“ und „Zum Home-Bi
 | Kosten hinterlegen | Arbeitsplatz antippen und den Abschnitt „Kosten“ ausfüllen (€ je Stunde, € je Monat für Bots, € je Fall) |
 | Kästchen gestalten | Objekt antippen und „🎨 Darstellung & Texte“ öffnen. Dort gibt es Symbol, Emoji, Farbe, Untertitel und Notiz. |
 | Pfeile beschriften | Pfeil antippen und „Beschriftung“ eintragen |
-| eigene Begriffe | Hintergrund antippen und unter „Begriffe“ z. B. „Fälle heißen: Vorgänge“ eintragen |
+| ein eigenes Szenario anlegen | ✨ Neues Szenario: selbst bauen, aus BPMN übernehmen oder aus einer Beschreibung von einer KI erstellen lassen |
+| eigene Begriffe, Symbole und Farben | im eigenen Szenario „⚙ Szenario bearbeiten“; in den fertigen Szenarien Hintergrund antippen und unter „Begriffe“ eintragen |
 | Dienstzeiten und Aufkommen einstellen | „Kalender & Dienstzeiten“ in der Übersicht, das Aufkommensprofil am Eingang |
 | Fehler von Bots abbilden | Bot antippen und die Fehlerquote einstellen. Die Klärfälle gehen ins Clearing. |
 | Modell sichern oder teilen | Datei, dann Exportieren oder Importieren (JSON, inklusive Varianten) |
 
-## Prozessmodelle importieren (neu in 1.1)
+## Eigene Szenarien (neu in 1.2)
+
+Neben Behörde, Fertigung und Allgemein lassen sich beliebig viele eigene Szenarien anlegen, über **✨ Neues Szenario** oder in der Szenario-Auswahl über „＋ Neues Szenario …“. Ein eigenes Szenario hat:
+
+- **eigene Begriffe:** wie ein Fall heißt (Einzahl und Mehrzahl), wie Eingang, Warteschlange, Arbeitsplatz und Ausgang heißen und wie Mensch, Bot und Wartezeit heißen
+- **eigene Symbole und Farben** für jeden Baustein (Eingang, Warteschlange, Mensch, Bot, Wartezeit, Clearing, Ausgang), aus den Grafiken oder als Emoji
+- **einen Grafik-Stil** (Behörde mit Akten und Körben, Fertigung oder Allgemein)
+- **Kosten-Vorgaben** für neue Arbeitsplätze
+- **ein eigenes Beispielmodell**, das sich jederzeit wieder laden lässt
+
+Es gibt drei Wege:
+
+1. **Selbst bauen.** Name, Grafik-Stil und Startpunkt wählen (kleiner Startablauf, leere Fläche, Kopie des aktuellen Modells oder eine der Vorlagen). Danach Begriffe und Symbole im Szenario-Editor festlegen und den Ablauf mit den ＋-Knöpfen bauen.
+2. **Aus einem BPMN-Modell.** Siehe nächster Abschnitt.
+3. **Aus einer Beschreibung.** Den Ablauf in eigenen Worten beschreiben. Flowtomation baut daraus einen Prompt. Diesen kopierst du in eine KI (oder öffnest ihn direkt in Claude). Die Antwort der KI (ein JSON im Format `flowtomation-szenario`) fügst du wieder ein. Flowtomation ergänzt Körbe vor den Arbeitsplätzen, ein Clearing für Bot-Fehler, Dienstzeiten und das Layout und zeigt Hinweise, wo es Angaben ergänzen musste. Die Antwort kann auch als `.json`-Datei über „Datei → Importieren (JSON)“ eingelesen werden.
+
+Warum ein Prompt zum Kopieren und keine eingebaute KI: Flowtomation hat keinen Server. Eine eingebaute KI bräuchte einen API-Schlüssel, der dann im Browser gespeichert wäre und mit dem jede Nutzung Geld kostet. Mit der Kopiervorlage funktioniert es mit jeder KI und jedem Abo, ohne Schlüssel und ohne Kosten in der App. Die Beschreibung verlässt das Gerät nur, wenn man sie selbst einfügt.
+
+Eigene Szenarien werden im Browser gespeichert. Über „⚙ Szenario bearbeiten → Szenario exportieren“ entsteht eine JSON-Datei mit Szenario, Modell und Varianten, die sich auf einem anderen Gerät wieder einlesen lässt.
+
+## Prozessmodelle importieren (seit 1.1)
 
 Über **📥 Import** (oder das Menü „Datei“) lassen sich vorhandene Prozessmodelle übernehmen. Daraus entsteht ein **neues, eigenes Szenario** mit einem änderbaren Entwurf.
 
@@ -60,12 +81,14 @@ Alle Dateien liegen im Hauptverzeichnis, Bei jedem Push auf `main` kopiert ein W
 
 - **Dateien:**
   - `engine.js` enthält die Simulations-Engine: ereignisdiskret, mit Kalender, Kosten und Statistik.
+  - `baukasten.js` enthält den Szenario-Baukasten: eigene Szenarien prüfen, Prompt-Vorlage und Umwandlung der KI-Antwort in ein Modell.
   - `scenarios.js` enthält die Szenarien Behörde, Fertigung und Allgemein mit ihren Beispielen.
   - `importer.js` liest BPMN, XMI und PlantUML ein und erzeugt daraus einen Modellentwurf (läuft in Node und im Browser).
   - `index.html` enthält die Oberfläche. Die App kommt ohne Abhängigkeiten aus und läuft offline als PWA (`sw.js`, `manifest.json`).
 - **Tests:**
   - `node --test tests/engine.test.js` prüft die Engine, unter anderem gegen die Warteschlangentheorie (M/M/1 und Erlang-C).
   - `node --test tests/importer.test.js` prüft den Import mit Beispieldateien in `tests/fixtures/`.
+  - `node --test tests/baukasten.test.js` prüft den Szenario-Baukasten: Bereinigung, Prompt, KI-Antworten mit Lücken und Fehlern.
   - `node tests/ui.test.js` testet die Oberfläche im Browser mit Playwright. Die Läufe decken Desktop, iPhone und den Dunkelmodus ab.
   - `node tests/sw.test.js` prüft, dass Updates trotz Browser-Cache sofort ankommen und die App offline startet.
 

@@ -95,6 +95,10 @@
   .sw { display:inline-block; width:14px; height:3px; border-radius:2px; vertical-align:middle; margin-right:4px; }
   #btnPanel { display:none; }
   /* Darstellung & Texte */
+  table.parts td { vertical-align:middle; padding:4px 4px; }
+  table.parts select { max-width:170px; margin-top:2px; }
+  table.parts input[type=color] { width:34px; height:28px; padding:0; border:1px solid var(--line); border-radius:6px; background:none; }
+  .pv { display:inline-flex; width:30px; height:30px; align-items:center; justify-content:center; font-size:20px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
   details.look { border:1px solid var(--line); border-radius:10px; padding:6px 10px; margin:10px 0; }
   details.look summary { cursor:pointer; font-weight:600; padding:2px 0; }
   textarea { font:inherit; color:var(--text); width:100%; border:1px solid var(--line); border-radius:6px; background:var(--bg); padding:5px 6px; resize:vertical; margin-top:4px; }
@@ -139,6 +143,7 @@
   <h1>Flowtomation</h1>
   <div class="grp">
     <select id="scenario" title="Szenario wählen"></select>
+    <button id="btnNewSc" title="Eigenes Szenario anlegen: selbst bauen, aus BPMN oder aus einer Beschreibung">✨ Neues Szenario</button>
   </div>
   <div class="grp" id="addGrp"></div>
   <div class="grp">
@@ -151,7 +156,7 @@
     <button id="btnPlay" class="primary">▶ Start</button>
     <button id="btnReset" title="Simulation zurücksetzen">⏹</button>
     <input id="speed" type="range" min="0" max="100" value="50" title="Geschwindigkeit" style="width:90px">
-    <span id="clock">bereit · v1.1</span>
+    <span id="clock">bereit · v1.2</span>
   </div>
   <div class="grp">
     <button id="btnFast" title="Ohne Animation bis zum Ende rechnen">⏩ Ergebnis</button>
@@ -169,7 +174,7 @@
       <option value="export">Exportieren (JSON)</option>
       <option value="import">Importieren (JSON)</option>
     </select>
-    <input type="file" id="fileIn" accept=".json,application/json" hidden>
+    <input type="file" id="fileIn" accept=".json,application/json,text/plain" hidden>
     <input type="file" id="fileImp" accept=".bpmn,.xml,.xmi,.uml,.puml,.plantuml,.pu,.txt,text/xml,application/xml,text/plain" hidden>
   </div>
 </header>
@@ -191,13 +196,14 @@
   <aside id="side"></aside>
 </main>
 
-<script src="engine.js?v=1.1"></script>
-<script src="scenarios.js?v=1.1"></script>
-<script src="importer.js?v=1.1"></script>
+<script src="engine.js?v=1.2"></script>
+<script src="scenarios.js?v=1.2"></script>
+<script src="importer.js?v=1.2"></script>
+<script src="baukasten.js?v=1.2"></script>
 <script>
 'use strict';
 const { Simulation, DISTS, describeDist, validate, trials, pairedDiff, timeFactor, Calendar, weeklyVolume, hoursPerUnit, MONTH_HOURS, DAY, WEEK, WEEKDAYS } = SimEngine;
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const SC = SimScenarios, PROFILES = SC.PROFILES;
 const CAL_DEFAULT = { on: false, workStart: 480, workEnd: 960, workDays: [1, 1, 1, 1, 1, 0, 0] };
 const $ = s => document.querySelector(s);
@@ -219,7 +225,10 @@ function scDef(k) {
   if (SC[k]) return SC[k];
   const c = customs.find(x => x.key === k); if (!c) return null;
   const b = SC[c.base] || SC.behoerde;
-  return { ...b, label: c.label, custom: true, base: SC[c.base] ? c.base : 'behoerde',
+  return { ...b, label: c.label, custom: true, base: SC[c.base] ? c.base : 'behoerde', desc: c.desc || '',
+    names: { ...b.names, ...(c.names || {}) }, worker: { ...b.worker, ...(c.worker || {}) },
+    item: c.item || b.item, items: c.items || b.items, costs: { ...b.costs, ...(c.costs || {}) },
+    icons: c.icons || {}, colors: c.colors || {}, ownWords: !!(c.item || c.items || c.names || c.worker),
     example: () => {
       try { const d = JSON.parse(localStorage.getItem(STORE + ':' + k + ':entwurf')); if (d && Array.isArray(d.objects)) return d; } catch { /* leer */ }
       return { settings: b.example().settings, objects: [], links: [] };
@@ -237,6 +246,8 @@ let exp = null;   // Einstellungen des Parameter-Experiments
 const moving = [];
 const sc = () => scDef(scKey);
 const look = () => (sc().custom ? sc().base : scKey);   // Grafik und Begriffe
+// Behörden-Wörter (Akten, Bescheide …) nur, solange ein eigenes Szenario keine eigenen Begriffe hat
+const bWords = () => look() === 'behoerde' && !sc().ownWords;
 // frei wählbare Begriffe (sonst die des Szenarios)
 const itemsW = () => (model && model.settings.itemsName) || sc().items;
 const typeName = t => (model && model.settings.names && model.settings.names[t]) || sc().names[t];
@@ -319,7 +330,7 @@ const KEY_LABEL = {
 };
 const KEY_COMMON = { 'Kosten gesamt': 'Kosten im Auswertungszeitraum', 'Kosten': 'Kosten (Auswertungszeitraum)' };
 const keyLabel = k => {
-  const l = (KEY_LABEL[look()] || {})[k] || KEY_COMMON[k] || k;
+  const l = (sc().ownWords ? {} : KEY_LABEL[look()] || {})[k] || KEY_COMMON[k] || k;
   return model && model.settings.itemsName ? l.replace(sc().items, model.settings.itemsName) : l;
 };
 
@@ -328,10 +339,13 @@ function buildHeader() {
   $('#scenario').innerHTML = Object.entries(SC).map(([k, v]) =>
     `<option value="${k}" ${k === scKey ? 'selected' : ''}>Szenario: ${esc(v.label)}</option>`).join('') +
     (customs.length ? `<optgroup label="Eigene Szenarien">${customs.map(c =>
-      `<option value="${c.key}" ${c.key === scKey ? 'selected' : ''}>Szenario: ${esc(c.label)}</option>`).join('')}</optgroup>` : '');
+      `<option value="${c.key}" ${c.key === scKey ? 'selected' : ''}>Szenario: ${esc(c.label)}</option>`).join('')}</optgroup>` : '') +
+    '<option value="__new">＋ Neues Szenario …</option>';
   $('#fileMenu').innerHTML = `<option value="">Datei …</option>
+    <option value="newsc">✨ Neues Szenario anlegen</option>
+    ${sc().custom ? '<option value="editsc">⚙ Szenario bearbeiten (Begriffe, Symbole)</option>' : ''}
     <option value="bpmn">📥 BPMN / Aktivitätsdiagramm importieren</option>
-    <option value="example">${sc().custom ? 'Import-Entwurf wiederherstellen' : 'Beispiel des Szenarios laden'}</option>
+    <option value="example">${sc().custom && model && model.importInfo ? 'Import-Entwurf wiederherstellen' : 'Beispiel des Szenarios laden'}</option>
     <option value="new">Leeres Modell</option>
     <option value="export">Exportieren (JSON)</option>
     <option value="import">Importieren (JSON)</option>
@@ -340,7 +354,10 @@ function buildHeader() {
     `<button data-add="${t}" title="${esc(typeName(t))} hinzufügen">＋ ${esc(typeName(t))}</button>`).join('');
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addObject(b.dataset.add));
 }
-$('#scenario').onchange = e => switchScenario(e.target.value);
+$('#scenario').onchange = e => {
+  if (e.target.value === '__new') { e.target.value = scKey; openNewScenario(); return; }
+  switchScenario(e.target.value);
+};
 
 // ---------- Modell bearbeiten ----------
 function addObject(type) {
@@ -452,25 +469,27 @@ const AUTO_VEC = { source: 'envelope', queue: 'tray', mensch: 'person', bot: 'ro
 function drawIcon(g, o, color) {
   const k = iconKey(o);
   // eigenes Symbol: Vektorgrafik aus dem Katalog oder beliebiges Emoji/Zeichen
-  const name = o.icon ? (ICONS[o.icon] ? o.icon : null) : look() === 'behoerde' ? AUTO_VEC[k] : null;
+  const own = o.icon || (sc().icons || {})[k];   // Symbol am Objekt, sonst das des Szenarios
+  const name = own ? (ICONS[own] ? own : null) : look() === 'behoerde' ? AUTO_VEC[k] : null;
   if (name) {
     const ig = el('g', { transform: 'translate(12,8)', fill: 'none', stroke: color, 'stroke-width': 1.8,
       'stroke-linecap': 'round', 'stroke-linejoin': 'round', style: `color:${color}` }, g);
     ig.innerHTML = ICONS[name];
   } else {
     const t = el('text', { x: 24, y: 26, 'text-anchor': 'middle', style: 'font-size:18px' }, g);
-    t.textContent = o.icon || (EMOJI[look()] || EMOJI.allgemein)[k];
+    t.textContent = own || (EMOJI[look()] || EMOJI.allgemein)[k];
   }
 }
 function nodeColor(o) { return o.color || autoColor(o); }
-function autoColor(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'var(--clear)' : WORKER_COLOR[o.worker || 'mensch']) : TYPE_COLOR[o.type]; }
+function autoColor(o) { return (sc().colors || {})[iconKey(o)] || baseColor(o); }
+function baseColor(o) { return o.type === 'activity' ? (o.clearing && o.worker !== 'bot' ? 'var(--clear)' : WORKER_COLOR[o.worker || 'mensch']) : TYPE_COLOR[o.type]; }
 
 function subtitle(o) { return o.note ? o.note : autoSubtitle(o); }
 function autoSubtitle(o) {
   if (o.type === 'source' && calOn() && o.profile) return `≈ ${fmt(Math.round(weeklyVolume(o)), 0)} pro Woche`;
   if (o.type === 'source') return o.dist.type === 'exp' ? `Ø alle ${fmt(+o.dist.a, 1)} ${unitShort()}` : 'alle ' + describeDist(o.dist);
   if (o.type === 'queue') return 'Kapazität ' + (o.capacity > 0 ? o.capacity : '∞');
-  if (o.type === 'sink') return look() === 'behoerde' ? 'Bescheid erlassen' : 'Ende';
+  if (o.type === 'sink') return bWords() ? 'Bescheid erlassen' : 'Ende';
   if (o.worker === 'bot') return +o.errorRate > 0 && errTarget(o)
     ? `Bot −${o.efficiency}% · ⚠${o.errorRate}%`
     : `Bot${calOn() ? ' 24/7' : ''} · −${o.efficiency} % · ${o.servers}×`;
@@ -534,7 +553,7 @@ function render() {
 
 // Umschalter Mensch ⇄ Bot direkt am Arbeitsplatz
 function drawSwapPill(g, o) {
-  const toBot = o.worker !== 'bot', label = toBot ? '⇄ ' + (look() === 'behoerde' ? 'Bot' : sc().worker.bot) : '⇄ Mensch';
+  const toBot = o.worker !== 'bot', label = toBot ? '⇄ ' + (bWords() ? 'Bot' : sc().worker.bot) : '⇄ Mensch';
   const p = el('g', { class: 'pill', transform: `translate(${W - 74},-13)` }, g);
   el('rect', { width: 72, height: 22, rx: 11, fill: toBot ? 'var(--bot)' : 'var(--act)', stroke: 'var(--panel)' }, p);
   const t = el('text', { x: 36, y: 15, 'text-anchor': 'middle' }, p); t.textContent = label;
@@ -590,7 +609,7 @@ function renderLive() {
     if (n.type === 'queue') {
       const len = n.items.length, lvl = stauLevel(len);
       drawPile(pile, len);
-      const word = look() === 'behoerde' ? (len === 1 ? 'Akte' : 'Akten') : itemsW();
+      const word = bWords() ? (len === 1 ? 'Akte' : 'Akten') : len === 1 && !model.settings.itemsName ? sc().item : itemsW();
       const t = txt(`${lvl === 'crit' ? '⛔ Stau · ' : lvl === 'warn' ? '⚠ ' : ''}${len} ${word}`, 'title');
       if (lvl !== 'ok') {
         t.setAttribute('style', `fill:var(--${lvl})`);
@@ -612,8 +631,8 @@ function renderLive() {
       }
       const t = el('text', { x: W - 18, y: 12, class: 'lbl', 'text-anchor': 'end' }, live);
       t.textContent = `✓ ${n.done}`;
-    } else if (n.type === 'source') txt(`${n.created} ${look() === 'behoerde' ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
-    else if (n.type === 'sink') txt(`${n.count} ${look() === 'behoerde' ? 'Bescheide' : 'fertig'}`);
+    } else if (n.type === 'source') txt(`${n.created} ${bWords() ? 'eingegangen' : 'erzeugt'}` + (n.lost ? ` · ${n.lost} abgew.` : ''));
+    else if (n.type === 'sink') txt(`${n.count} ${bWords() ? 'Bescheide' : 'fertig'}`);
   }
 }
 
@@ -777,7 +796,9 @@ function renderSide() {
       if (from.routing === 'prozent') h += field('Anteil (%)', `<input type="number" min="0" data-link="${sel.idx}" value="${+l.weight || 0}">`);
     } else h += `<p class="muted small">Die Fehlerquote stellst du beim Bot „${esc(from.name)}“ ein.</p>`;
     h += '<div class="row"><button id="sideDel">Verbindung löschen</button></div>';
-  } else if (sideMode === 'importStart') h += importStartPanel();
+  } else if (sideMode === 'newScenario') h += newScenarioPanel();
+  else if (sideMode === 'scenario') h += scenarioPanel();
+  else if (sideMode === 'importStart') h += importStartPanel();
   else if (sideMode === 'import') h += importPanel();
   else if (sideMode === 'variants') h += variantsPanel();
   else if (sideMode === 'experiment') h += experimentPanel();
@@ -808,7 +829,7 @@ function activityEditor(o, u) {
   const W_ = sc().worker;
   let h = '<h3>Besetzung</h3><div class="seg">' +
     ['mensch', 'bot', 'extern'].map(w => `<button data-worker="${w}" class="${o.worker === w ? 'on' : ''}">${
-      { mensch: '👤 Mensch', bot: '🤖 ' + esc(look() === 'behoerde' ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
+      { mensch: '👤 Mensch', bot: '🤖 ' + esc(bWords() ? 'Bot / KI' : W_.bot), extern: '⏳ Wartezeit' }[w]}</button>`).join('') + '</div>';
   if (calOn()) {
     const c = model.settings.calendar;
     h += `<p class="small ${o.worker === 'mensch' ? 'muted' : 'good'}">${o.worker === 'mensch'
@@ -901,7 +922,9 @@ function routingEditor(o) {
 function overviewPanel(u) {
   const s = model.settings;
   let h = `<h2>Szenario: ${esc(sc().label)}</h2>`;
-  if (look() === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
+  if (sc().custom) h += `${sc().desc ? `<p class="small" style="white-space:pre-wrap">${esc(sc().desc)}</p>` : ''}
+    <div class="row"><button id="btnScEdit">⚙ Szenario bearbeiten</button><span class="muted small">Begriffe, Symbole, Farben, Kosten, Beispiel</span></div>`;
+  else if (look() === 'behoerde') h += `<p class="muted small">${esc(itemsW())} gehen ein, landen in Posteingängen bzw. Aufgabenkörben
     und werden von Menschen oder Bots bearbeitet; am Ende steht der Bescheid. Wachsende Aktenstapel zeigen Staus.
     Mit „⇄“ am Arbeitsplatz tauschst du Mensch gegen Bot.</p>`;
   if (model.importInfo) {
@@ -920,10 +943,13 @@ function overviewPanel(u) {
   h += field(`Aufwärmphase (${u})`, `<input type="number" min="0" data-s="warmup" value="${s.warmup}">`);
   h += field('Zeiteinheit', `<input data-s="unit" value="${u}">`);
   if (!calOn()) h += field(`Arbeitstag (${u}, 0 = aus)`, `<input type="number" min="0" data-s="dayLength" value="${s.dayLength || 0}">`);
+  if (!sc().custom) {
   h += `<h3>Begriffe</h3>`;
+  h += `<p class="muted small">Gelten nur für dieses Modell. Für ganz eigene Begriffe, Symbole und Farben: <button id="btnNewSc2">✨ Neues Szenario</button></p>`;
   h += field('Fälle heißen', `<input data-s="itemsName" value="${esc(s.itemsName || '')}" placeholder="${esc(sc().items)}">`);
   for (const t of ['source', 'queue', 'activity', 'sink'])
     h += field({ source: 'Eingang', queue: 'Warteschlange', activity: 'Arbeitsplatz', sink: 'Ausgang' }[t] + ' heißt', `<input data-name="${t}" value="${esc((s.names || {})[t] || '')}" placeholder="${esc(sc().names[t])}">`);
+  }
   h += `<h3>Stau-Anzeige</h3>`;
   h += field('Stau-Warnung ab', `<input type="number" min="1" data-s="stauWarn" value="${s.stauWarn || 5}">`);
   h += field('Starker Stau ab', `<input type="number" min="1" data-s="stauCrit" value="${s.stauCrit || 15}">`);
@@ -938,7 +964,7 @@ function overviewPanel(u) {
     6. 🗂 Varianten speichert verschiedene Stände und vergleicht sie gemeinsam.<br>
     7. 🧪 Experiment variiert einen Wert (z. B. Anzahl Plätze) und sucht das Optimum.<br>
     8. 🎨 Objekt antippen → „Darstellung & Texte“: eigene Symbole, Farben, Untertitel und Notizen.<br>
-    9. 📥 Import übernimmt BPMN-Modelle und Aktivitätsdiagramme als neues Szenario.</p>
+    9. ✨ Neues Szenario: selbst bauen, aus einem BPMN-Modell übernehmen oder aus einer Beschreibung von einer KI erstellen lassen.</p>
     <div class="row"><button id="btnImpOpen">📥 Prozess importieren</button></div>`;
   h += `<p class="muted small ver">Flowtomation ${APP_VERSION}</p>`;
   return h;
@@ -966,7 +992,7 @@ function bindSide(side) {
     save(); buildHeader(); renderSide();
   });
   const dup = $('#sideDup'); if (dup) dup.onclick = () => duplicate(byId(sel.id));
-  bindVariants(side); bindExperiment(side); bindImport(side);
+  bindVariants(side); bindExperiment(side); bindImport(side); bindBaukasten(side);
   side.querySelectorAll('[data-link]').forEach(inp => inp.onchange = () => { model.links[+inp.dataset.link].weight = +inp.value; changed(); });
   side.querySelectorAll('[data-s]').forEach(inp => inp.onchange = () => {
     model.settings[inp.dataset.s] = inp.type === 'number' ? +inp.value : inp.value.trim();
@@ -1350,6 +1376,7 @@ function updateModeButtons() {
   $('#btnVariants').classList.toggle('on', sideMode === 'variants');
   $('#btnExp').classList.toggle('on', sideMode === 'experiment');
   $('#btnImport').classList.toggle('on', sideMode === 'importStart' || sideMode === 'import');
+  $('#btnNewSc').classList.toggle('on', sideMode === 'newScenario' || sideMode === 'scenario');
 }
 
 // Balkendiagramm (horizontal) mit 95-%-Konfidenzintervall
@@ -1777,6 +1804,221 @@ $('#fileImp').onchange = async e => {
   e.target.value = '';
 };
 
+// ---------- Szenario-Baukasten: eigene Szenarien anlegen und gestalten ----------
+const BK = FlowBaukasten;
+// Startfarbe der Farbwahl, solange keine eigene Farbe gesetzt ist (entspricht etwa der automatischen)
+const PART_HEX = { source: '#16a34a', queue: '#d97706', mensch: '#2563eb', bot: '#0d9488', extern: '#64748b', clearing: '#db2777', sink: '#7c3aed' };
+const PART_LABEL = { source: 'Eingang', queue: 'Warteschlange', mensch: 'Mensch', bot: 'Bot', extern: 'Wartezeit', clearing: 'Klärung (Clearing)', sink: 'Ausgang' };
+const START_OPTS = { start: 'Kleiner Startablauf (Eingang → Warteschlange → Arbeitsplatz → Ausgang)', leer: 'Leere Fläche',
+  kopie: 'Kopie des aktuellen Modells', behoerde: 'Vorlage: Behörde', allgemein: 'Vorlage: Allgemein', fertigung: 'Vorlage: Fertigung' };
+let bk = { label: '', base: 'behoerde', start: 'start', desc: '', answer: '', error: '', showPrompt: false };
+
+const customDef = k => { const c = customs.find(x => x.key === k); if (!c) return null; const { key, ...d } = c; return BK.sanitizeDef(d); };
+function openNewScenario() {
+  bk.error = ''; bk.base = look(); if (!bk.label) bk.label = '';
+  sideMode = 'newScenario'; sel = null; document.body.classList.remove('panelHidden'); updateModeButtons(); render(); renderSide(); $('#side').scrollTop = 0;
+}
+function openScenarioEditor() {
+  if (!sc().custom) return openNewScenario();
+  sideMode = 'scenario'; sel = null; document.body.classList.remove('panelHidden'); updateModeButtons(); render(); renderSide(); $('#side').scrollTop = 0;
+}
+// neues eigenes Szenario anlegen, Modell laden und als Beispiel des Szenarios merken
+function createScenario(def, m, hint) {
+  stopSim(true); save();
+  const prev = scKey, key = 'eigen-' + Math.random().toString(36).slice(2, 8);
+  customs.push({ key, ...BK.sanitizeDef(def) }); saveCustoms();
+  scKey = key; localStorage.setItem(SC_STORE, key);
+  sel = null; reference = null; compareResult = null; potential = null; varResult = null; expResult = null; exp = null; lastResults = null; lastTrials = null;
+  model = normalize({ ...m, variants: [] });
+  localStorage.setItem(storeKey() + ':entwurf', JSON.stringify(model));
+  save(); buildHeader(); render(); renderSide(); fitView(); $('#side').scrollTop = 0;
+  if (hint) setHint(hint, true);
+  return prev;
+}
+function starterModel(base) {
+  const b = SC[base], n = b.names;
+  return { settings: clone(b.example().settings), objects: [
+    { id: 'n1', type: 'source', name: n.source, x: 40, y: 180, dist: { type: 'exp', a: 10 }, routing: 'erste' },
+    { id: 'n2', type: 'queue', name: n.queue, x: 230, y: 180, capacity: 0, routing: 'erste' },
+    { id: 'n3', type: 'activity', name: n.activity, x: 420, y: 180, servers: 1, dist: { type: 'dreieck', a: 4, b: 7, c: 12 }, routing: 'erste', worker: 'mensch' },
+    { id: 'n4', type: 'sink', name: n.sink, x: 610, y: 180, routing: 'erste' },
+  ], links: [{ from: 'n1', to: 'n2', weight: 100 }, { from: 'n2', to: 'n3', weight: 100 }, { from: 'n3', to: 'n4', weight: 100 }] };
+}
+function createOwn() {
+  const label = bk.label.trim() || 'Eigenes Szenario', base = bk.base;
+  let m, def = { label, base };
+  if (bk.start === 'kopie') {
+    m = clone({ settings: model.settings, objects: model.objects, links: model.links });
+    // Begriffe des Modells werden Begriffe des Szenarios
+    def = { ...def, names: m.settings.names, items: m.settings.itemsName || (sc().custom ? sc().items : undefined),
+      ...(sc().custom ? { ...customDef(scKey), label, base } : {}) };
+    delete m.settings.names; delete m.settings.itemsName;
+  } else if (SC[bk.start]) m = SC[bk.start].example();
+  else if (bk.start === 'leer') m = { settings: clone(SC[base].example().settings), objects: [], links: [] };
+  else m = starterModel(base);
+  delete m.importInfo;
+  createScenario(def, m, `„${label}“ angelegt – jetzt Begriffe und Symbole festlegen`);
+  bk.label = '';
+  sideMode = 'scenario'; updateModeButtons(); renderSide();
+}
+// Beschreibung (JSON-Antwort einer KI) → neues Szenario
+function createFromDescription(input) {
+  let r;
+  try { r = BK.fromDescription(typeof input === 'string' ? BK.extractJSON(input) : input); }
+  catch (e) { bk.error = e.message; sideMode = 'newScenario'; updateModeButtons(); renderSide(); return false; }
+  bk.error = '';
+  createScenario(r.def, r.model);
+  if (r.needsVolume) { tuneArrivals(model); save(); }
+  sideMode = 'scenario'; bk.warnings = r.warnings; bk.answer = ''; updateModeButtons(); render(); renderSide(); fitView();
+  setHint(`„${r.def.label}“ aus der Beschreibung angelegt`, true);
+  return true;
+}
+function newScenarioPanel() {
+  const baseSel = id => `<select id="${id}">${Object.entries(BASES).map(([k, v]) => `<option value="${k}" ${k === bk.base ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+  let h = `<h2>✨ Neues Szenario</h2>
+    <p class="small">Ein eigenes Szenario hat eigene Begriffe, Symbole, Farben, Kostensätze und ein eigenes Beispielmodell.
+    Es erscheint in der Szenario-Auswahl oben unter „Eigene Szenarien“. Wähle einen der drei Wege:</p>`;
+  h += `<div class="box"><h3 style="margin-top:0">✏️ 1. Selbst bauen</h3>
+    ${field('Name', `<input id="bkLabel" value="${esc(bk.label)}" placeholder="z. B. Wohngeldstelle">`)}
+    ${field('Grafik-Stil', baseSel('bkBase'))}
+    ${field('Startpunkt', `<select id="bkStart">${Object.entries(START_OPTS).map(([k, v]) => `<option value="${k}" ${k === bk.start ? 'selected' : ''}>${v}</option>`).join('')}</select>`)}
+    <div class="row"><button id="bkCreateOwn" class="primary">＋ Szenario anlegen</button></div>
+    <p class="muted small">Danach legst du Begriffe, Symbole und Farben fest und baust den Ablauf mit den ＋-Knöpfen oben.</p></div>`;
+  h += `<div class="box"><h3 style="margin-top:0">📥 2. Aus einem BPMN-Modell</h3>
+    <p class="small">Aufgaben werden zu Arbeitsplätzen, Verzweigungen zu Anteilen in %, Start- und End-Ereignisse zu Ein- und Ausgängen.
+    Auch UML-Aktivitätsdiagramme (XMI) und PlantUML gehen.</p>
+    <div class="row"><button id="btnImpFile">📄 Datei auswählen</button><button id="bkToImport">Text einfügen …</button></div></div>`;
+  h += `<div class="box"><h3 style="margin-top:0">💬 3. Aus einer Beschreibung</h3>
+    <p class="small">Beschreibe den Ablauf in eigenen Worten. Flowtomation macht daraus einen Prompt für eine KI (z. B. Claude).
+    Die KI antwortet mit einem Szenario im JSON-Format, das du hier einfügst.</p>
+    <p class="small"><b>Schritt 1:</b> Ablauf beschreiben</p>
+    <textarea id="bkDesc" rows="5" placeholder="z. B. In unserer Wohngeldstelle kommen pro Tag etwa 60 Anträge an, meist per Post. Zwei Personen scannen sie ein, drei prüfen sie. Bei jedem fünften fehlen Unterlagen …">${esc(bk.desc)}</textarea>
+    <p class="small"><b>Schritt 2:</b> Prompt in eine KI geben</p>
+    <div class="row"><button id="bkCopy" class="primary">📋 Prompt kopieren</button><button id="bkClaude">In Claude öffnen ↗</button><button id="bkShow">${bk.showPrompt ? 'Prompt ausblenden' : 'Prompt ansehen'}</button></div>
+    ${bk.showPrompt ? `<textarea id="bkPrompt" rows="10" readonly>${esc(BK.buildPrompt(bk.desc))}</textarea>` : ''}
+    <p class="small"><b>Schritt 3:</b> Antwort der KI einfügen</p>
+    <textarea id="bkAnswer" rows="6" placeholder="Antwort der KI hier einfügen (das JSON, gern mit dem Text drumherum)">${esc(bk.answer)}</textarea>
+    <div class="row"><button id="bkCreate" class="primary">✔ Szenario anlegen</button><button id="bkDemo">Beispiel-Antwort einsetzen</button></div>
+    ${bk.error ? `<p class="err small">⚠ ${esc(bk.error)}</p>` : ''}
+    <p class="muted small">Die Beschreibung verlässt das Gerät nur, wenn du den Prompt selbst in eine KI einfügst. Es wird kein API-Schlüssel gebraucht.</p></div>`;
+  return h + backButton();
+}
+// Symbol eines Bausteins (wie im Modell gezeichnet) als kleine Vorschau
+function partPreview(part) {
+  const own = (sc().icons || {})[part];
+  const auto = look() === 'behoerde' ? AUTO_VEC[part] : null;
+  const fake = { type: part === 'source' || part === 'queue' || part === 'sink' ? part : 'activity', worker: ['mensch', 'bot', 'extern'].includes(part) ? part : 'mensch', clearing: part === 'clearing' };
+  const color = autoColor(fake);
+  const k = own || auto;
+  if (k && ICONS[k]) return `<span class="pv" style="color:${color}">${iconSvg(k, 22)}</span>`;
+  return `<span class="pv" style="color:${color}">${esc(k || (EMOJI[look()] || EMOJI.allgemein)[part])}</span>`;
+}
+function partName(part) {
+  const s = sc();
+  const t = { source: s.names.source, queue: s.names.queue, mensch: s.worker.mensch, bot: s.worker.bot, extern: s.worker.extern, clearing: 'Clearing', sink: s.names.sink }[part];
+  return t && t !== PART_LABEL[part] ? `${PART_LABEL[part]} <span class="muted">„${esc(t)}“</span>` : PART_LABEL[part];
+}
+function scenarioPanel() {
+  if (!sc().custom) { sideMode = 'newScenario'; return newScenarioPanel(); }
+  const c = customs.find(x => x.key === scKey), b = SC[c.base] || SC.behoerde;
+  const term = (path, label) => {
+    const [a, k] = path.split('.'), v = k ? (c[a] || {})[k] : c[a], ph = k ? b[a][k] : b[a];
+    return field(label, `<input data-scterm="${path}" value="${esc(v || '')}" placeholder="${esc(ph)}">`);
+  };
+  let h = `<h2>⚙ Szenario „${esc(c.label)}“</h2>`;
+  if (bk.warnings && bk.warnings.length) {
+    h += `<div class="box small"><b>Hinweise zur Übernahme</b>${bk.warnings.map(w => `<p class="warn small">⚠ ${esc(w)}</p>`).join('')}
+      <div class="row"><button id="bkWarnOk">Verstanden</button></div></div>`;
+  }
+  h += field('Name', `<input id="scLabel" value="${esc(c.label)}">`);
+  h += `<label class="f"><span>Beschreibung</span><textarea id="scDesc" rows="2" placeholder="Worum geht es in diesem Szenario?">${esc(c.desc || '')}</textarea></label>`;
+  h += field('Grafik-Stil', `<select id="scBase">${Object.entries(BASES).map(([k, v]) => `<option value="${k}" ${k === c.base ? 'selected' : ''}>${v}</option>`).join('')}</select>`);
+  h += `<h3>Begriffe</h3><p class="muted small">Leer lassen = Begriff des Grafik-Stils (grau).</p>`;
+  h += term('item', 'Ein Fall heißt') + term('items', 'Mehrere Fälle heißen');
+  h += term('names.source', 'Eingang heißt') + term('names.queue', 'Warteschlange heißt') + term('names.activity', 'Arbeitsplatz heißt') + term('names.sink', 'Ausgang heißt');
+  h += term('worker.mensch', 'Mensch heißt') + term('worker.bot', 'Bot heißt') + term('worker.extern', 'Wartezeit heißt');
+  h += `<h3>Symbole und Farben der Bausteine</h3><p class="muted small">Gilt für alle Kästchen dieser Art. Einzelne Kästchen kannst du weiterhin über „🎨 Darstellung & Texte“ ändern.</p>`;
+  h += '<table class="parts">';
+  const opts = cur => `<option value="">Automatisch</option><optgroup label="Grafiken">${Object.keys(ICONS).map(k => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(ICON_NAMES[k] || k)}</option>`).join('')}</optgroup>
+    <optgroup label="Emojis">${EMOJIS.map(e => `<option value="${e}" ${cur === e ? 'selected' : ''}>${e}</option>`).join('')}</optgroup>
+    ${cur && !ICONS[cur] && !EMOJIS.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''}`;
+  for (const p of BK.PARTS) {
+    const col = (c.colors || {})[p];
+    h += `<tr><td>${partPreview(p)}</td><td>${partName(p)}<br><select data-scicon="${p}">${opts((c.icons || {})[p])}</select></td>
+      <td><input type="color" data-sccol="${p}" value="${col || PART_HEX[p]}" title="${col ? 'Eigene Farbe' : 'Automatische Farbe – antippen, um eine eigene zu wählen'}">${col ? `<br><button data-sccolx="${p}" title="Farbe zurücksetzen" class="small">auto</button>` : ''}</td></tr>`;
+  }
+  h += '</table>';
+  h += `<h3>Kosten-Vorgaben für neue Arbeitsplätze</h3>`;
+  const cost = (k, label) => field(label, `<input type="number" min="0" step="any" data-sccost="${k}" value="${esc((c.costs || {})[k] ?? '')}" placeholder="${b.costs[k]}">`);
+  h += cost('costHour', 'Mensch: € je Stunde') + cost('botMonth', 'Bot: € je Monat') + cost('botCase', 'Bot: € je Fall');
+  h += `<h3>Beispielmodell</h3><p class="muted small">Das Beispiel lädst du jederzeit über „Datei → Beispiel des Szenarios laden“ wieder.</p>
+    <div class="row"><button id="scSaveEx">💾 Aktuelles Modell als Beispiel speichern</button><button id="scLoadEx">↺ Beispiel laden</button></div>`;
+  h += `<h3>Teilen und Löschen</h3><p class="muted small">Der Export enthält Szenario, Modell und Varianten. Über „Datei → Importieren (JSON)“ liest du ihn auf einem anderen Gerät wieder ein.</p>
+    <div class="row"><button id="scExport">⬇ Szenario exportieren</button><button id="scDelete">🗑 Szenario löschen</button></div>`;
+  return h + backButton();
+}
+function updateDef(fn) {
+  const i = customs.findIndex(x => x.key === scKey); if (i < 0) return;
+  const c = customs[i]; fn(c);
+  customs[i] = { key: c.key, ...BK.sanitizeDef(c) }; saveCustoms();
+  buildHeader(); render(); renderSide();
+}
+function bindBaukasten(side) {
+  const on = (id, ev, fn) => { const x = side.querySelector('#' + id); if (x) x[ev] = fn; };
+  on('bkLabel', 'oninput', e => { bk.label = e.target.value; });
+  on('bkBase', 'onchange', e => { bk.base = e.target.value; });
+  on('bkStart', 'onchange', e => { bk.start = e.target.value; if (SC[bk.start]) { bk.base = bk.start; renderSide(); } });
+  on('bkCreateOwn', 'onclick', createOwn);
+  on('bkToImport', 'onclick', openImport);
+  on('bkDesc', 'oninput', e => { bk.desc = e.target.value; const pr = $('#bkPrompt'); if (pr) pr.value = BK.buildPrompt(bk.desc); });
+  on('bkAnswer', 'oninput', e => { bk.answer = e.target.value; });
+  on('bkShow', 'onclick', () => { bk.showPrompt = !bk.showPrompt; renderSide(); });
+  on('bkCopy', 'onclick', async () => {
+    const text = BK.buildPrompt(bk.desc);
+    try { await navigator.clipboard.writeText(text); setHint('Prompt kopiert – jetzt in die KI einfügen', true); }
+    catch { bk.showPrompt = true; renderSide(); const pr = $('#bkPrompt'); if (pr) { pr.focus(); pr.select(); } setHint('Kopieren nicht erlaubt – Prompt markiert, bitte selbst kopieren', true); }
+  });
+  on('bkClaude', 'onclick', () => window.open('https://claude.ai/new?q=' + encodeURIComponent(BK.buildPrompt(bk.desc)), '_blank', 'noopener'));
+  on('bkDemo', 'onclick', () => { bk.answer = JSON.stringify(BK.EXAMPLE, null, 2); renderSide(); });
+  on('bkCreate', 'onclick', () => {
+    const t = bk.answer.trim();
+    if (!t) { bk.error = 'Bitte zuerst die Antwort der KI einfügen.'; renderSide(); return; }
+    // auch BPMN/PlantUML annehmen, falls die KI so geantwortet hat
+    if (/^\s*(<|@startuml)/.test(t)) { if (importFromText(t, 'Antwort der KI')) bk.answer = ''; return; }
+    createFromDescription(t);
+  });
+  on('bkWarnOk', 'onclick', () => { bk.warnings = null; renderSide(); });
+  on('btnScEdit', 'onclick', openScenarioEditor);
+  on('btnNewSc2', 'onclick', openNewScenario);
+  // Szenario bearbeiten
+  on('scLabel', 'onchange', e => { if (e.target.value.trim()) updateDef(c => { c.label = e.target.value.trim(); }); });
+  on('scDesc', 'onchange', e => updateDef(c => { c.desc = e.target.value; }));
+  on('scBase', 'onchange', e => updateDef(c => { c.base = e.target.value; }));
+  side.querySelectorAll('[data-scterm]').forEach(inp => inp.onchange = () => updateDef(c => {
+    const [a, k] = inp.dataset.scterm.split('.');
+    if (k) c[a] = { ...(c[a] || {}), [k]: inp.value }; else c[a] = inp.value;
+  }));
+  side.querySelectorAll('[data-scicon]').forEach(s => s.onchange = () => updateDef(c => { c.icons = { ...(c.icons || {}), [s.dataset.scicon]: s.value }; }));
+  side.querySelectorAll('[data-sccol]').forEach(inp => {
+    inp.oninput = () => { const c = customs.find(x => x.key === scKey); c.colors = { ...(c.colors || {}), [inp.dataset.sccol]: inp.value }; render(); };
+    inp.onchange = () => updateDef(c => { c.colors = { ...(c.colors || {}), [inp.dataset.sccol]: inp.value }; });
+  });
+  side.querySelectorAll('[data-sccolx]').forEach(b => b.onclick = () => updateDef(c => { if (c.colors) delete c.colors[b.dataset.sccolx]; }));
+  side.querySelectorAll('[data-sccost]').forEach(inp => inp.onchange = () => updateDef(c => {
+    c.costs = { ...(c.costs || {}) }; if (inp.value === '') delete c.costs[inp.dataset.sccost]; else c.costs[inp.dataset.sccost] = +inp.value;
+  }));
+  on('scSaveEx', 'onclick', () => {
+    const { variants, ...m } = model;
+    localStorage.setItem(storeKey() + ':entwurf', JSON.stringify(m)); setHint('Aktuelles Modell ist jetzt das Beispiel dieses Szenarios', true);
+  });
+  on('scLoadEx', 'onclick', () => {
+    if (!confirm(`Beispiel von „${sc().label}“ laden? Das aktuelle Modell wird ersetzt, Varianten bleiben erhalten.`)) return;
+    model = normalize({ ...sc().example(), variants: model.variants }); sel = null; changed(); fitView();
+  });
+  on('scExport', 'onclick', () => { const f = $('#fileMenu'); f.value = 'export'; f.onchange({ target: f }); });
+  on('scDelete', 'onclick', () => { if (confirm(`Szenario „${sc().label}“ mit allen Varianten löschen?`)) deleteScenario(scKey, 'behoerde'); });
+}
+
 // ---------- Diagramm: Vorrat im Zeitverlauf ----------
 function queueIds() { return model.objects.filter(o => o.type === 'queue').map(o => o.id); }
 function seriesColor(id) { const i = queueIds().indexOf(id); return `var(--s${(i % 8) + 1})`; }
@@ -1918,6 +2160,7 @@ $('#btnPotential').onclick = runPotential;
 $('#btnVariants').onclick = () => toggleMode('variants');
 $('#btnExp').onclick = () => toggleMode('experiment');
 $('#btnImport').onclick = () => (sideMode === 'importStart' && !sel ? toggleMode(null) : openImport());
+$('#btnNewSc').onclick = () => (sideMode === 'newScenario' && !sel ? toggleMode(null) : openNewScenario());
 
 // ---------- Datei ----------
 $('#fileMenu').onchange = e => {
@@ -1925,7 +2168,7 @@ $('#fileMenu').onchange = e => {
   if (v === 'new' && confirm('Aktuelles Modell verwerfen? Gespeicherte Varianten bleiben erhalten.')) { model = normalize({ settings: model.settings, objects: [], links: [], variants: model.variants }); sel = null; changed(); }
   if (v === 'example' && confirm(sc().custom ? `Import-Entwurf von „${sc().label}“ wiederherstellen? Das aktuelle Modell wird ersetzt, Varianten bleiben erhalten.` : `Beispiel „${sc().label}“ laden? Das aktuelle Modell wird ersetzt, gespeicherte Varianten bleiben erhalten.`)) { model = normalize({ ...sc().example(), variants: model.variants }); sel = null; changed(); fitView(); }
   if (v === 'export') {
-    const data = JSON.stringify({ ...model, scenario: scKey, scenarioDef: sc().custom ? { label: sc().label, base: sc().base } : undefined }, null, 2);
+    const data = JSON.stringify({ ...model, scenario: scKey, scenarioDef: sc().custom ? customDef(scKey) : undefined }, null, 2);
     const file = new File([data], `modell-${scKey}.json`, { type: 'application/json' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'Flowtomation-Modell' }).catch(() => {}); return; }
     const a = document.createElement('a');
@@ -1933,6 +2176,8 @@ $('#fileMenu').onchange = e => {
   }
   if (v === 'import') $('#fileIn').click();
   if (v === 'bpmn') openImport();
+  if (v === 'newsc') openNewScenario();
+  if (v === 'editsc') openScenarioEditor();
   if (v === 'rename') { const c = customs.find(x => x.key === scKey), n = c && prompt('Neuer Name des Szenarios', c.label); if (n && n.trim()) { c.label = n.trim(); saveCustoms(); buildHeader(); renderSide(); } }
   if (v === 'delete' && confirm(`Szenario „${sc().label}“ mit allen Varianten löschen?`)) deleteScenario(scKey, 'behoerde');
 };
@@ -1940,8 +2185,12 @@ $('#fileIn').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const m = JSON.parse(await f.text());
+    if (FlowBaukasten.isScenarioJSON(m)) { createFromDescription(m); e.target.value = ''; return; }
     if (!Array.isArray(m.objects) || !Array.isArray(m.links)) throw new Error('Kein gültiges Modell');
-    if (m.scenario && !scDef(m.scenario) && m.scenarioDef) { customs.push({ key: m.scenario, label: m.scenarioDef.label, base: m.scenarioDef.base }); saveCustoms(); }
+    if (m.scenario && !scDef(m.scenario) && m.scenarioDef) { customs.push({ key: m.scenario, ...FlowBaukasten.sanitizeDef(m.scenarioDef) }); saveCustoms(); }
+    else if (m.scenario && m.scenarioDef && customs.some(c => c.key === m.scenario)) {
+      const i = customs.findIndex(c => c.key === m.scenario); customs[i] = { key: m.scenario, ...FlowBaukasten.sanitizeDef(m.scenarioDef) }; saveCustoms();
+    }
     delete m.scenarioDef;
     if (m.scenario && scDef(m.scenario) && m.scenario !== scKey) { save(); scKey = m.scenario; localStorage.setItem(SC_STORE, scKey); buildHeader(); }
     delete m.scenario;
